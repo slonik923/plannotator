@@ -223,3 +223,50 @@ describe('viewed marks restored from a draft', () => {
     expect(restorableViewedFiles(['src/a.ts'], false, files)).toEqual(['src/a.ts']);
   });
 });
+
+describe('a comment with only its line text (no context, no snapshot)', () => {
+  const head = [
+    patch('src/loadAwardsInternal.ts', '@@ -1,0 +1,6 @@', ['+import x;', '+', '+export function loadAwardsInternal() {', '+  const rows = query(awards);', '+  return rows;', '+}']),
+  ].join('');
+  const renamedHead = [
+    'diff --git a/src/loadAwards.ts b/src/loadAwardsInternal.ts',
+    'similarity index 80%',
+    'rename from src/loadAwards.ts',
+    'rename to src/loadAwardsInternal.ts',
+    '--- a/src/loadAwards.ts',
+    '+++ b/src/loadAwardsInternal.ts',
+    '@@ -1,4 +1,5 @@',
+    ' export function loadAwardsInternal() {',
+    '+  // new',
+    '   const rows = query(awards);',
+    '   return rows;',
+    ' }',
+    '',
+  ].join('\n');
+  const comment = (over: Partial<CodeAnnotation>): CodeAnnotation => ({
+    id: 'c', type: 'comment', scope: 'line', filePath: 'src/loadAwardsInternal.ts', side: 'new', lineStart: 4, lineEnd: 4,
+    text: 'Index this', createdAt: 1, anchorText: '  const rows = query(awards);', ...over,
+  });
+
+  test('its line still reads the same: placed there, stamped, not outdated', () => {
+    const [out] = markOutdatedCodeAnnotations([comment({})], parseDiffToFiles(head), undefined, 'snap-2');
+    expect(out!.outdated).toBeUndefined();
+    expect([out!.lineStart, out!.anchorSnapshot]).toEqual([4, 'snap-2']);
+    expect(out!.anchorContext).toBeDefined();
+  });
+
+  test('the text moved a few lines: it follows, within ±50', () => {
+    const [out] = markOutdatedCodeAnnotations([comment({ lineStart: 30, lineEnd: 30 })], parseDiffToFiles(head), undefined, 'snap-2');
+    expect([out!.lineStart, out!.lineEnd, out!.outdated]).toEqual([4, 4, undefined]);
+  });
+
+  test('a renamed file is followed to its new path', () => {
+    const [out] = markOutdatedCodeAnnotations([comment({ filePath: 'src/loadAwards.ts', lineStart: 2, lineEnd: 2 })], parseDiffToFiles(renamedHead), undefined, 'snap-2');
+    expect([out!.filePath, out!.lineStart, out!.outdated]).toEqual(['src/loadAwardsInternal.ts', 3, undefined]);
+  });
+
+  test('text found nowhere nearby, or too plain to name a place, stays outdated', () => {
+    expect(markOutdatedCodeAnnotations([comment({ anchorText: 'const nothing = here;' })], parseDiffToFiles(head))[0]!.outdated).toBe(true);
+    expect(markOutdatedCodeAnnotations([comment({ anchorText: '}', lineStart: 6, lineEnd: 6 })], parseDiffToFiles(head))[0]!.outdated).toBe(true);
+  });
+});

@@ -34,24 +34,13 @@ function storePath(key: string): string {
   return join(storeDir(), `${key.replace(/[^\w.-]/g, '_')}.json`);
 }
 
-/** Lines `start..end` of one side of one file's patch, or null when any is outside its hunks. */
-export function readPatchSideLines(
-  rawPatch: string,
-  filePath: string,
-  side: 'old' | 'new',
-  start: number,
-  end: number
-): string | null {
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) return null;
-  const file = parseDiffToFiles(rawPatch).find(
-    (f) => f.path === filePath || f.oldPath === filePath
-  );
-  if (!file) return null;
+/** Every line of one side of one file's patch, by line number. */
+function sideLines(filePatch: string, side: "old" | "new"): Map<number, string> {
   const lines = new Map<number, string>();
   let oldLine = 0;
   let newLine = 0;
   let inHunk = false;
-  for (const raw of file.patch.split('\n')) {
+  for (const raw of filePatch.split("\n")) {
     const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
     if (header) {
       oldLine = Number(header[1]);
@@ -62,27 +51,72 @@ export function readPatchSideLines(
     if (!inHunk) continue;
     const marker = raw[0];
     const body = raw.slice(1);
-    if (marker === ' ') {
-      lines.set(side === 'old' ? oldLine : newLine, body);
+    if (marker === " ") {
+      lines.set(side === "old" ? oldLine : newLine, body);
       oldLine += 1;
       newLine += 1;
-    } else if (marker === '-') {
-      if (side === 'old') lines.set(oldLine, body);
+    } else if (marker === "-") {
+      if (side === "old") lines.set(oldLine, body);
       oldLine += 1;
-    } else if (marker === '+') {
-      if (side === 'new') lines.set(newLine, body);
+    } else if (marker === "+") {
+      if (side === "new") lines.set(newLine, body);
       newLine += 1;
-    } else if (marker !== '\\') {
+    } else if (marker !== "\\") {
       inHunk = false;
     }
   }
+  return lines;
+}
+
+/** Lines `start..end` of one side of one file's patch, or null when any is outside its hunks. */
+export function readPatchSideLines(
+  rawPatch: string,
+  filePath: string,
+  side: "old" | "new",
+  start: number,
+  end: number,
+): string | null {
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) return null;
+  const file = parseDiffToFiles(rawPatch).find((f) => f.path === filePath || f.oldPath === filePath);
+  if (!file) return null;
+  const lines = sideLines(file.patch, side);
   const out: string[] = [];
   for (let n = start; n <= end; n += 1) {
     const line = lines.get(n);
     if (line === undefined) return null;
     out.push(line);
   }
-  return out.join('\n');
+  return out.join("\n");
+}
+
+/** How far from its recorded line an annotation is looked for by its text. */
+const TEXT_SEARCH_LINES = 50;
+
+/**
+ * Where an annotation's recorded text reads in `rawPatch` now: its own lines,
+ * else the nearest place within ±50 lines whose lines equal it (each compared
+ * trimmed); a renamed file is followed to its new path. Null when not found or
+ * the text is too plain to name a place (a lone `}`).
+ */
+export function relocateByText(
+  annotation: Record<string, unknown>,
+  anchorText: string,
+  rawPatch: string,
+): { filePath: string; lineStart: number; lineEnd: number } | null {
+  const want = anchorText.split("\n").map((line) => line.trim());
+  if (want.every((line) => !/\w{3,}/.test(line))) return null;
+  const files = parseDiffToFiles(rawPatch);
+  const file = files.find((f) => f.path === annotation.filePath) ?? files.find((f) => f.oldPath === annotation.filePath);
+  if (!file) return null;
+  const lines = sideLines(file.patch, annotation.side === "old" ? "old" : "new");
+  const origin = annotation.lineStart as number;
+  const matchesAt = (start: number) => want.every((line, i) => lines.get(start + i)?.trim() === line);
+  for (let distance = 0; distance <= TEXT_SEARCH_LINES; distance += 1) {
+    for (const start of distance === 0 ? [origin] : [origin - distance, origin + distance]) {
+      if (start >= 1 && matchesAt(start)) return { filePath: file.path, lineStart: start, lineEnd: start + want.length - 1 };
+    }
+  }
+  return null;
 }
 
 function isLineAnnotation(a: Record<string, unknown>): boolean {
@@ -137,7 +171,10 @@ export function loadExternalAnnotations(
     .map((r) => {
       const a = r.annotation;
       if (r.anchorText === undefined || a.outdated === true || !rawPatch) return a;
-      return anchorOf(a, rawPatch) === r.anchorText ? a : { ...a, outdated: true };
+      if (anchorOf(a, rawPatch) === r.anchorText) return a;
+      // Its lines read differently there: its own text, found nearby (a renamed file followed), places it.
+      const placed = relocateByText(a, r.anchorText, rawPatch);
+      return placed ? { ...a, ...placed } : { ...a, outdated: true };
     });
 }
 

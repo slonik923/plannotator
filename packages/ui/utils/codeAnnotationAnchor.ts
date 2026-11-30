@@ -167,6 +167,45 @@ export function anchorStillMatches(annotation: CodeAnnotation, files: readonly D
   return reading !== null && reading.text === annotation.anchorText && sameContext(reading.context, annotation.anchorContext);
 }
 
+/** How far from its recorded line a comment is looked for by its text (`relocateByAnchorText`). */
+export const ANCHOR_TEXT_SEARCH_LINES = 50;
+
+/**
+ * Where a line comment's recorded text (`anchorText`) reads now, when its
+ * snapshot and context cannot vouch for it: at its own lines first, else the
+ * nearest place within ±`ANCHOR_TEXT_SEARCH_LINES` lines of the same file
+ * whose lines equal it (each line compared trimmed). A file the diff renames
+ * is followed to its new path. Null when the text is not found.
+ */
+export function relocateByAnchorText(annotation: CodeAnnotation, files: readonly DiffFile[]): CodeAnnotation | null {
+  if (annotation.anchorText === undefined || !isLineScoped(annotation)) return null;
+  const file = files.find((f) => f.path === annotation.filePath) ?? files.find((f) => f.oldPath === annotation.filePath);
+  if (!file) return null;
+  const want = annotation.anchorText.split('\n').map((line) => line.trim());
+  // A lone `}` or blank line names nowhere in particular: such text places nothing.
+  if (want.every((line) => !/\w{3,}/.test(line))) return null;
+  const all = patchSideLines(file.patch, annotation.side);
+  const span = want.length - 1;
+  const matchesAt = (start: number) => want.every((line, i) => all.get(start + i)?.trim() === line);
+  for (let distance = 0; distance <= ANCHOR_TEXT_SEARCH_LINES; distance += 1) {
+    for (const start of distance === 0 ? [annotation.lineStart] : [annotation.lineStart - distance, annotation.lineStart + distance]) {
+      if (start >= 1 && matchesAt(start)) {
+        return { ...annotation, filePath: file.path, lineStart: start, lineEnd: start + span };
+      }
+    }
+  }
+  return null;
+}
+
+/** A comment with context on a file the diff renamed: at the new path, when its text and context still read the same. */
+function renamedAndUnchanged(annotation: CodeAnnotation, files: readonly DiffFile[]): CodeAnnotation | null {
+  if (files.some((f) => f.path === annotation.filePath)) return null;
+  const renamed = files.find((f) => f.oldPath === annotation.filePath);
+  if (!renamed) return null;
+  const moved = { ...annotation, filePath: renamed.path };
+  return anchorStillMatches(moved, files) ? moved : null;
+}
+
 export interface ReanchorOptions {
   /** Snapshot id of the diff `files` belong to. */
   currentSnapshot?: string;
@@ -205,6 +244,17 @@ export function reanchorCodeAnnotations(
     changed = true;
     if (anchorStillMatches(annotation, files)) {
       return currentSnapshot === undefined ? annotation : { ...annotation, anchorSnapshot: currentSnapshot };
+    }
+    // A comment that recorded no context (an older or hand-made one) has only its text to go by: found at its lines
+    // or within ±50 (a renamed file followed), it is placed there with a fresh anchor. One WITH context whose
+    // surroundings changed stays outdated (a common line must not be "still valid" by coincidence), unless only its
+    // file was renamed and everything still reads the same there.
+    const placed = annotation.anchorContext === undefined
+      ? relocateByAnchorText(annotation, files)
+      : renamedAndUnchanged(annotation, files);
+    if (placed) {
+      const fresh = captureAnchor(placed, files);
+      return { ...placed, ...fresh, ...(currentSnapshot === undefined ? {} : { anchorSnapshot: currentSnapshot }) };
     }
     return { ...annotation, outdated: true };
   });

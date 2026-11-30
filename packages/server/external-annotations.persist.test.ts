@@ -69,6 +69,14 @@ describe("posted annotations across a restart", () => {
     expect(reloaded.map((a) => [a.id, a.text])).toEqual([[ids![0], "Races with the cache."]]);
   });
 
+  test("a note whose text moved a few lines (or into a renamed file) follows it instead of going outdated", async () => {
+    const s1 = server(() => "pr-moved", () => PATCH);
+    await s1.post(note);
+    const shifted = ["diff --git a/src/a.ts b/src/b.ts", "rename from src/a.ts", "rename to src/b.ts", "--- a/src/a.ts", "+++ b/src/b.ts", "@@ -1,2 +1,5 @@", "+// one", "+// two", " const a = 1;", "+const b = 2;", " const c = 3;", ""].join("\n");
+    const reloaded = await server(() => "pr-moved", () => shifted).all();
+    expect(reloaded.map((a) => [a.filePath, a.lineStart, a.outdated === true])).toEqual([["src/b.ts", 4, false]]);
+  });
+
   test("a note whose lines changed since comes back outdated; one on unchanged lines does not", async () => {
     const s = server(() => "pr-anchor", () => PATCH);
     await s.post({ annotations: [note, { ...note, lineStart: 3, lineEnd: 3, text: "Fine." }] });
