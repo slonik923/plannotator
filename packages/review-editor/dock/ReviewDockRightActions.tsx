@@ -72,6 +72,7 @@ export const ReviewDockRightActions: React.FC<ReviewDiffControlsProps> = (props)
       <DiffDisplayOptionsPopover
         actions={collapseAction}
         minimapOption
+        notesOption
         triggerClassName={`${ICON_BUTTON} data-popup-open:bg-muted data-popup-open:text-foreground`}
       />
     </div>

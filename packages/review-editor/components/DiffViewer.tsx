@@ -48,6 +48,8 @@ import { isContentConsistentWithPatch } from '../utils/patchConsistency';
 import { hashString } from '../utils/hashString';
 import { markdownPreviewSourcePath, markdownViewsFor, resolveMarkdownView, type MarkdownFileView } from '../utils/markdownPreview';
 import { InlineAnnotation } from './InlineAnnotation';
+import { drawnInGutter, dropNoteGutterMarks, hiddenNoteGutterMarks, keepNoteGutterMarks, NOTE_GUTTER_MARKS_CSS } from './noteGutterMarks';
+import { useNoteActions } from './noteActions';
 import { InlineAIMarker } from './InlineAIMarker';
 import type { AIChatEntry } from '../hooks/useAIChat';
 import { NO_HOST_LINE_NOTES, projectHostLineNotes, type HostLineNote } from './hostLineNotes';
@@ -132,7 +134,7 @@ const PierreDiffContent = React.memo(({
       fileDiff={fileDiff}
       options={{
         themeType: pierreTheme.type,
-        unsafeCSS: pierreTheme.css,
+        unsafeCSS: `${pierreTheme.css}${NOTE_GUTTER_MARKS_CSS}`,
         ...(pierreTheme.syntaxTheme && { theme: pierreTheme.syntaxTheme }),
         // We render our own FileHeader above this view; suppress Pierre's
         // built-in header (and its file-status symbol) so it doesn't double up.
@@ -641,6 +643,37 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     return () => cancelAnimationFrame(frame);
   }, [filePath, viewport, markdownPreviewEnabled]);
 
+  // Notes hidden one by one: dots in the file's gutter (noteGutterMarks.ts). The keeper re-places them each time
+  // Pierre draws the lines; this attaches it to the file's shadow root once that exists (and again on a remount).
+  const noteActionsForGutter = useNoteActions();
+  const showNoteRef = useRef(noteActionsForGutter?.showNote);
+  showNoteRef.current = noteActionsForGutter?.showNote;
+  const noteGutterMarks = useMemo(
+    () => hiddenNoteGutterMarks(annotations.filter((a) => a.filePath === filePath)),
+    [annotations, filePath],
+  );
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let frame = 0;
+    let tries = 0;
+    const roots = new Set<ShadowRoot>();
+    const attempt = () => {
+      const hosts = [...container.querySelectorAll<HTMLElement>('diffs-container')];
+      for (const host of hosts) {
+        if (!host.shadowRoot) continue;
+        roots.add(host.shadowRoot);
+        keepNoteGutterMarks(host.shadowRoot, noteGutterMarks, (id) => showNoteRef.current?.(id));
+      }
+      if (roots.size === 0 && ++tries < 30) frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => {
+      cancelAnimationFrame(frame);
+      if (noteGutterMarks.length > 0) for (const root of roots) dropNoteGutterMarks(root);
+    };
+  }, [noteGutterMarks, filePath, viewport, markdownPreviewEnabled]);
+
   // Clear pending selection when file changes
   const prevFilePathRef = useRef(filePath);
   useEffect(() => {
@@ -824,7 +857,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   // Map annotations to @pierre/diffs format
   const lineAnnotations = useMemo(() => {
     return annotations
-      .filter(ann => (ann.scope ?? 'line') === 'line')
+      // A note hidden one by one is a dot in the gutter (noteGutterMarks.ts), not a card.
+      .filter(ann => (ann.scope ?? 'line') === 'line' && !drawnInGutter(ann))
       .map(ann => ({
         side: ann.side === 'new' ? 'additions' as const : 'deletions' as const,
         lineNumber: ann.lineEnd,
@@ -866,7 +900,10 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   // Handle edit: find annotation and start editing in toolbar
   const handleEdit = useCallback((id: string) => {
     const ann = annotations.find(a => a.id === id);
-    if (ann) toolbarHostRef.current?.startEdit(ann);
+    if (!ann) return;
+    // A note is never edited: its one action, Comment, opens the comment box on its lines.
+    if (ann.type === 'note') toolbarHostRef.current?.startCommentFromNote(ann);
+    else toolbarHostRef.current?.startEdit(ann);
   }, [annotations]);
 
   // Render annotation or AI marker in diff

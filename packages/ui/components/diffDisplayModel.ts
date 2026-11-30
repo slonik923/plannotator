@@ -20,6 +20,8 @@ export const DIFF_DISPLAY_LABELS = {
   wholeFile: 'Whole file',
   hideWhitespace: 'Hide whitespace',
   moved: 'Show moved & renamed code',
+  notes: 'Notes',
+  usedBy: 'Used by',
 } as const;
 
 export const DIFF_TAB_SIZE_MIN = 1;

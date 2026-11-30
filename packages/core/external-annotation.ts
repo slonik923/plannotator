@@ -258,6 +258,12 @@ interface ReviewAnnotation {
   source?: string;
   // Agent review metadata (optional — only set by agent review findings)
   severity?: string; // "important" | "nit" | "pre_existing"
+  /** Only meaningful on `type: "note"` (a reading aid, never posted to a forge). */
+  kind?: string; // "risk" | "question" | "why" | "reuse" | "used-by" | any other string
+  /** The id of a reviewer's draft comment this annotation gives the final
+   *  wording for (the agent's reply to "Waiting for Claude's wording"). The
+   *  review UI swaps it in for that draft. */
+  replaces?: string;
   reasoning?: string; // Validation chain explaining how the issue was confirmed
   reviewProfileLabel?: string; // Custom review profile that produced this finding
   prUrl?: string;
@@ -273,7 +279,11 @@ interface ReviewAnnotation {
   gitButlerSnapshotId?: string;
 }
 
-const VALID_REVIEW_TYPES = ["comment", "suggestion", "concern"];
+/**
+ * `note` is an agent-written reading aid, not a review comment: the review UI
+ * shows it with its `kind` and never posts it to GitHub or another forge.
+ */
+const VALID_REVIEW_TYPES = ["comment", "suggestion", "concern", "note"];
 const VALID_SIDES = ["old", "new"];
 const VALID_SCOPES = ["line", "file", "general"];
 
@@ -380,6 +390,16 @@ export function transformReviewInput(
       };
     }
 
+    // kind: optional free-form label for a note (known: risk, question, why, reuse, used-by)
+    if (obj.kind !== undefined && typeof obj.kind !== "string") {
+      return { error: `annotations[${i}] invalid kind. Must be a string` };
+    }
+
+    // replaces: optional id of the reviewer's draft comment this one words
+    if (obj.replaces !== undefined && (typeof obj.replaces !== "string" || obj.replaces.trim() === "")) {
+      return { error: `annotations[${i}] invalid replaces. Must be the id of a draft comment` };
+    }
+
     // Must have at least text or suggestedCode
     if (typeof obj.text !== "string" && typeof obj.suggestedCode !== "string") {
       return {
@@ -417,6 +437,8 @@ export function transformReviewInput(
       source,
       // Agent review metadata (optional — only set by agent review findings)
       ...(typeof obj.severity === "string" && { severity: obj.severity }),
+      ...(typeof obj.kind === "string" && obj.kind.length > 0 && { kind: obj.kind }),
+      ...(typeof obj.replaces === "string" && { replaces: obj.replaces }),
       ...(typeof obj.reasoning === "string" && { reasoning: obj.reasoning }),
       ...(typeof obj.reviewProfileLabel === "string" && { reviewProfileLabel: obj.reviewProfileLabel }),
       ...(typeof obj.prUrl === "string" && { prUrl: obj.prUrl }),
@@ -730,6 +752,7 @@ const REVIEW_PATCH_FIELDS: Record<string, FieldValidator> = {
   images: imageList,
   author: str,
   severity: oneOf(["important", "nit", "pre_existing"]),
+  kind: str,
   reasoning: str,
   reviewProfileLabel: str,
   conventionalLabel: str,

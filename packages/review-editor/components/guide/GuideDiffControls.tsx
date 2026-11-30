@@ -63,7 +63,7 @@ export const GuideDiffControls: React.FC<{
             </svg>
           </button>
         )}
-        <DiffDisplayOptionsPopover triggerClassName={`${BUTTON} data-popup-open:bg-muted data-popup-open:text-foreground`} triggerTitleSide="bottom" />
+        <DiffDisplayOptionsPopover notesOption triggerClassName={`${BUTTON} data-popup-open:bg-muted data-popup-open:text-foreground`} triggerTitleSide="bottom" />
       </div>
       <div className="w-px h-5 bg-border/50 mx-1 hidden lg:block" data-guide-diff-controls-divider="" />
     </>

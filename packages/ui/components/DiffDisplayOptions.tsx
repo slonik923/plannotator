@@ -35,7 +35,9 @@ export type DiffDisplaySetting =
   | 'diffExpandUnchanged'
   | 'diffHideWhitespace'
   | 'diffSemantic'
-  | 'diffMinimap';
+  | 'diffMinimap'
+  | 'reviewShowNotes'
+  | 'reviewShowUsedBy';
 
 export type DiffDisplayChange = <K extends DiffDisplaySetting & SettingName>(key: K, value: SettingValue<K>) => void;
 
@@ -163,6 +165,8 @@ export interface DiffDisplayOptionsPopoverProps {
   semanticOption?: boolean;
   /** The Whole file switch on its own, for a host without `repositoryOptions` whose diffs still read whole files (the Inbox). Default: hidden. */
   wholeFileOption?: boolean;
+  /** The Notes and Used by switches (`reviewShowNotes`, `reviewShowUsedBy`): show or hide the agent's notes by group, for a host that draws them (code review). Default: hidden. */
+  notesOption?: boolean;
 }
 
 const GEAR = (
@@ -179,7 +183,8 @@ export const DiffDisplayOptionsBody: React.FC<{
   minimapOption?: boolean;
   semanticOption?: boolean;
   wholeFileOption?: boolean;
-}> = ({ repositoryOptions = true, onChange, actions, minimapOption = false, semanticOption = false, wholeFileOption = false }) => {
+  notesOption?: boolean;
+}> = ({ repositoryOptions = true, onChange, actions, minimapOption = false, semanticOption = false, wholeFileOption = false, notesOption = false }) => {
   const set: DiffDisplayChange = onChange ?? ((key, value) => configStore.set(key, value));
   const overflow = useConfigValue('diffOverflow');
   const indicators = useConfigValue('diffIndicators');
@@ -193,6 +198,8 @@ export const DiffDisplayOptionsBody: React.FC<{
   const semantic = useConfigValue('diffSemantic');
   const semanticDiffEnabled = useConfigValue('semanticDiffEnabled');
   const minimap = useConfigValue('diffMinimap');
+  const showNotes = useConfigValue('reviewShowNotes');
+  const showUsedBy = useConfigValue('reviewShowUsedBy');
   const stepTab = (n: number) => set('diffTabSize', clampDiffTabSize(n));
   return (
     <>
@@ -209,6 +216,12 @@ export const DiffDisplayOptionsBody: React.FC<{
         <div className="flex justify-end pb-1">
           <Segmented label={L.backgroundStrength} options={INTENSITY} value={intensity} onChange={(v) => set('diffLineBgIntensity', v)} />
         </div>
+      )}
+      {notesOption && (
+        <>
+          <Switch label={L.notes} checked={showNotes} onChange={(v) => set('reviewShowNotes', v)} />
+          <Switch label={L.usedBy} checked={showUsedBy} onChange={(v) => set('reviewShowUsedBy', v)} />
+        </>
       )}
       {minimapOption && (
         <Row label={L.minimap}>
@@ -260,6 +273,7 @@ export const DiffDisplayOptionsPopover: React.FC<DiffDisplayOptionsPopoverProps>
   minimapOption = false,
   semanticOption = false,
   wholeFileOption = false,
+  notesOption = false,
 }) => {
   return (
     <Popover.Root>
@@ -289,7 +303,7 @@ export const DiffDisplayOptionsPopover: React.FC<DiffDisplayOptionsPopoverProps>
             className="w-[min(18rem,calc(100vw-1rem))] max-h-[calc(var(--pn-viewport-height,100vh)-2rem-var(--pn-safe-top)-var(--pn-safe-bottom))] overflow-y-auto bg-popover text-popover-foreground border border-transparent rounded-lg shadow-[var(--float-shadow)] origin-[var(--transform-origin)] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0"
           >
             <div className="p-2">
-              <DiffDisplayOptionsBody repositoryOptions={repositoryOptions} onChange={onChange} actions={actions} minimapOption={minimapOption} semanticOption={semanticOption} wholeFileOption={wholeFileOption} />
+              <DiffDisplayOptionsBody repositoryOptions={repositoryOptions} onChange={onChange} actions={actions} minimapOption={minimapOption} semanticOption={semanticOption} wholeFileOption={wholeFileOption} notesOption={notesOption} />
             </div>
           </Popover.Popup>
         </Popover.Positioner>

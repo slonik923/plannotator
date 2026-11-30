@@ -19,12 +19,16 @@ import { getEnabledLabels } from './ConventionalLabelPicker';
 import type { AIChatEntry } from '../hooks/useAIChat';
 import { formatLineRange, formatTokenContext } from '../utils/formatLineRange';
 import { SelectionChooser, type DiffSelectionActions } from './SelectionChooser';
+import { useNoteActions } from './noteActions';
+import { noteKindLabel } from '@plannotator/ui/utils/noteAnnotations';
 
 export interface ToolbarHostHandle {
   handleLineSelectionEnd: (range: SelectedLineRange | null) => void;
   openLineAnnotation: (range: SelectedLineRange) => void;
   handleTokenClick: (props: DiffTokenEventBaseProps, event: MouseEvent) => void;
   startEdit: (annotation: CodeAnnotation) => void;
+  /** "Comment" on a note: the comment box on the note's lines, holding its text. */
+  startCommentFromNote: (note: CodeAnnotation) => void;
 }
 
 interface ToolbarHostProps {
@@ -83,6 +87,7 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
   },
   ref,
 ) {
+  const noteActions = useNoteActions();
   const toolbar = useAnnotationToolbar({
     patch,
     filePath,
@@ -92,7 +97,9 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     onEditAnnotation,
     askOnly,
     chooser: !!selectionActions && !askOnly,
+    onCommentFromNote: noteActions?.commentFromNote,
   });
+  const commentingNote = toolbar.commentingNote;
 
   // A drag over the diff becomes a line range (or a token) and the composer's
   // textarea takes the focus, so the browser's copy has nothing: Ctrl+C copies
@@ -121,8 +128,9 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
       openLineAnnotation: toolbar.openLineAnnotation,
       handleTokenClick: toolbar.handleTokenClick,
       startEdit: toolbar.startEdit,
+      startCommentFromNote: toolbar.startCommentFromNote,
     }),
-    [toolbar.handleLineSelectionEnd, toolbar.openLineAnnotation, toolbar.handleTokenClick, toolbar.startEdit],
+    [toolbar.handleLineSelectionEnd, toolbar.openLineAnnotation, toolbar.handleTokenClick, toolbar.startEdit, toolbar.startCommentFromNote],
   );
 
   const handleCloseCodeModal = useCallback(() => toolbar.setShowCodeModal(false), [toolbar.setShowCodeModal]);
@@ -162,9 +170,10 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
     const toolbarState = toolbar.toolbarState;
     if (!toolbarState) return 'Comment';
     if (toolbar.editingAnnotationId) return 'Edit annotation';
+    if (toolbar.commentingNote) return `Comment from ${noteKindLabel(toolbar.commentingNote.kind)} note`;
     if (toolbarState.tokenSelection) return formatTokenContext(toolbarState.tokenSelection);
     return formatLineRange(toolbarState.range.start, toolbarState.range.end);
-  }, [toolbar.editingAnnotationId, toolbar.toolbarState]);
+  }, [toolbar.editingAnnotationId, toolbar.commentingNote, toolbar.toolbarState]);
 
   const feedbackTools = useContext(LineFeedbackToolsContext);
   const target = toolbar.toolbarState?.range;
@@ -222,12 +231,13 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
           decorations={toolbar.decorations}
           onDecorationsChange={toolbar.setDecorations}
           enabledLabels={enabledLabels}
-          aiAvailable={aiAvailable}
+          aiAvailable={aiAvailable && !commentingNote}
           onAskAI={onAskAI}
           isAILoading={isAILoading}
           onViewAIResponse={onViewAIResponse}
           aiHistoryMessages={aiHistoryMessages}
           askOnly={askOnly}
+          suggestionField={commentingNote ? 'note-for-claude' : 'code'}
         />
       )}
 
@@ -239,14 +249,14 @@ export const ToolbarHost = forwardRef<ToolbarHostHandle, ToolbarHostProps>(funct
           setCommentText={toolbar.setCommentText}
           isEditing={!!toolbar.editingAnnotationId}
           canSubmit={canSubmitAnnotation}
-          aiAvailable={aiAvailable && !toolbar.editingAnnotationId}
+          aiAvailable={aiAvailable && !toolbar.editingAnnotationId && !commentingNote}
           onAskAI={handleExpandedAskAI}
           onSubmit={toolbar.handleSubmitAnnotation}
           onCollapse={handleCollapseCommentModal}
           onCancel={handleCancelCommentModal}
           autoFocus={!toolbar.expandedComposerRequired}
           collapsible={!toolbar.expandedComposerRequired}
-          onEditSuggestion={toolbar.expandedComposerRequired ? handleEditSuggestion : undefined}
+          onEditSuggestion={toolbar.expandedComposerRequired && !commentingNote ? handleEditSuggestion : undefined}
           hasSuggestedCode={toolbar.suggestedCode.trim().length > 0}
         />
       )}

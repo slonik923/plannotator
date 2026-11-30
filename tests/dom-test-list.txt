@@ -1066,3 +1066,6 @@ packages/ui/components/comments/CommentsViewControl.dom.test.tsx
 packages/inbox/components/InlineDiagrams.test.tsx
 packages/review-editor/components/Reactions.test.tsx
 packages/review-editor/components/ReviewSubmissionDialog.pending.test.tsx
+packages/review-editor/components/InlineAnnotation.notes.test.tsx
+packages/review-editor/components/guide/GuideChapterNotes.test.tsx
+packages/review-editor/components/noteGutterMarks.test.ts

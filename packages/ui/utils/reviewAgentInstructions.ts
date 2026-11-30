@@ -110,6 +110,24 @@ curl -s ${origin}/api/external-annotations \\
   }'
 \`\`\`
 
+## Posting a note (a reading aid, never posted)
+
+A note is not a review comment: it helps the reviewer read the change (a risk to look at, an open question, why the code is this way, who uses it). Notes show in a muted style with their \`kind\`, can be hidden by the reviewer, and are **never** posted to GitHub or another forge nor sent back to you as feedback. Use \`"type": "note"\` with any scope, plus an optional \`kind\`: \`"risk"\`, \`"question"\`, \`"why"\`, \`"reuse"\`, \`"used-by"\` (any other short string is shown capitalised).
+
+\`\`\`sh
+curl -s ${origin}/api/external-annotations \\
+  -H 'Content-Type: application/json' \\
+  -d '{
+    "source": "claude-code",
+    "type": "note",
+    "kind": "risk",
+    "filePath": "src/server/auth.ts",
+    "lineStart": 42,
+    "lineEnd": 42,
+    "text": "Runs before the session refresh; an expired token reaches this line."
+  }'
+\`\`\`
+
 All endpoints return \`201 {"ids": ["<uuid>"]}\` on success, \`400 {"error": "..."}\` on validation failure.
 
 ### Fields
@@ -122,12 +140,18 @@ All endpoints return \`201 {"ids": ["<uuid>"]}\` on success, \`400 {"error": "..
 | \`lineStart\` | for \`line\` | File line number where the comment starts. |
 | \`lineEnd\` | for \`line\` | File line number where the comment ends. Use the same value as \`lineStart\` for a single line. |
 | \`side\` | no | \`"new"\` (default) for added/context lines, \`"old"\` for deleted lines. |
-| \`type\` | no | \`"comment"\` (default), \`"suggestion"\`, or \`"concern"\`. |
+| \`type\` | no | \`"comment"\` (default), \`"suggestion"\`, \`"concern"\`, or \`"note"\` (a reading aid: shown, never posted). |
+| \`kind\` | no | A note's kind: \`"risk"\`, \`"question"\`, \`"why"\`, \`"reuse"\`, \`"used-by"\`, or another short string. Must be a string. |
+| \`replaces\` | no | Only when answering "Comments waiting for your wording" in the reviewer's feedback: the draft id it names. Post \`type: "comment"\` with the final \`text\` and \`"replaces": "<draft id>"\`; the review swaps it in for the draft. |
 | \`text\` | yes* | The comment body the user will read. |
 | \`suggestedCode\` | no | Proposed replacement code, rendered as a suggestion block. *Either \`text\` or \`suggestedCode\` is required. |
 | \`author\` | no | Human-readable label shown next to the comment (e.g. \`"Claude Opus"\`). |
 
 A \`scope: "line"\` annotation must carry \`lineStart\` and \`lineEnd\` — a line comment missing its line numbers is rejected, not silently downgraded. If a line isn't present in the current diff view, the comment still appears in the sidebar but won't pin inline.
+
+## Wording a reviewer's comment
+
+A reviewer can turn one of your notes into a comment and ask you to word it. Their feedback then has a "Comments waiting for your wording" section: each entry gives the draft id, the note, the reviewer's draft (maybe empty) and their "Note for Claude". Answer each with one POST: \`"type": "comment"\`, the same \`scope\`, \`filePath\`, \`lineStart\`, \`lineEnd\` and \`side\`, the final wording in \`text\`, and \`"replaces": "<draft id>"\`. The review swaps your comment in for the draft, and the reviewer posts it.
 
 ## Batching
 

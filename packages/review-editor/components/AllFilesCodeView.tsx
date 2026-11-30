@@ -102,6 +102,8 @@ import {
   type HostLineNote,
 } from './hostLineNotes';
 import { dropHostLineMarks, HOST_LINE_MARKS_CSS, keepHostLineMarks, NO_HOST_LINE_MARKS, type HostLineMark, type OnHostLineMark } from './hostLineMarks';
+import { drawnInGutter, dropNoteGutterMarks, hiddenNoteGutterMarks, keepNoteGutterMarks, NOTE_GUTTER_MARKS_CSS, NO_NOTE_GUTTER_MARKS, type NoteGutterMark } from './noteGutterMarks';
+import { useNoteActions } from './noteActions';
 import { applyFileLanguageFixes } from '../utils/highlightLanguage';
 import type { AIChatEntry } from '../hooks/useAIChat';
 import type { ReviewSearchMatch } from '../utils/reviewSearch';
@@ -626,6 +628,8 @@ export function projectFileAnnotations(
       (a) =>
         a.filePath === filePath &&
         (a.scope ?? 'line') === 'line' &&
+        // A note hidden one by one is a dot in the gutter (noteGutterMarks.ts), not a card.
+        !drawnInGutter(a) &&
         annotationMatchesPrScope(a, prUrl, prDiffScope),
     )
     .map((ann) => ({
@@ -1622,7 +1626,9 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const handleEditAnnotation = useStableCallback((id: string) => {
     const ann = annotationsRef.current.find((a) => a.id === id);
     if (!ann) return;
-    toolbarHostRef.current?.startEdit(ann);
+    // A note is never edited: its one action, Comment, opens the comment box on its lines.
+    if (ann.type === 'note') toolbarHostRef.current?.startCommentFromNote(ann);
+    else toolbarHostRef.current?.startEdit(ann);
   });
   // Same for Explain: the portal'd card keeps whatever handler it was given, so
   // it calls the latest one (the Ask AI provider may have changed since).
@@ -2816,6 +2822,33 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
     for (const node of itemNodeRef.current.values()) if (node.shadowRoot) keepHostLineMarks(node.shadowRoot, lineMarks, onHostLineMarkRef.current);
   }, [lineMarks, onHostLineMark]);
 
+  // Notes hidden one by one: dots in each file's gutter (noteGutterMarks.ts), kept on their lines each time the
+  // file draws, and again on every drawn file when they change. A click shows the note again.
+  const showNote = useNoteActions()?.showNote;
+  const showNoteRef = useRef(showNote);
+  showNoteRef.current = showNote;
+  const noteGutterMarksByPath = useMemo(() => {
+    const byPath = new Map<string, NoteGutterMark[]>();
+    for (const mark of hiddenNoteGutterMarks(annotations)) {
+      const list = byPath.get(mark.filePath);
+      if (list) list.push(mark);
+      else byPath.set(mark.filePath, [mark]);
+    }
+    return byPath;
+  }, [annotations]);
+  const noteGutterMarksRef = useRef(noteGutterMarksByPath);
+  noteGutterMarksRef.current = noteGutterMarksByPath;
+  const noteGutterMarksFor = (itemId: string): readonly NoteGutterMark[] => {
+    const path = itemIdToFilePath.get(itemId);
+    return (path && noteGutterMarksRef.current.get(path)) || NO_NOTE_GUTTER_MARKS;
+  };
+  useEffect(() => {
+    for (const [itemId, node] of itemNodeRef.current) {
+      if (node.shadowRoot) keepNoteGutterMarks(node.shadowRoot, noteGutterMarksFor(itemId), (id) => showNoteRef.current?.(id));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteGutterMarksByPath]);
+
   const handlePostRender = useStableCallback(
     (
       node: HTMLElement,
@@ -2828,6 +2861,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       if (phase === 'unmount') {
         clearItemSearchHighlights(node);
         if (node.shadowRoot) dropHostLineMarks(node.shadowRoot);
+        if (node.shadowRoot) dropNoteGutterMarks(node.shadowRoot);
         nodeToItemIdRef.current.delete(node);
         if (itemNodeRef.current.get(context.id) === node) itemNodeRef.current.delete(context.id);
         return;
@@ -2850,6 +2884,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
       if (flushesFiles) syncTrailingRow(node, context);
       if (powerUpStreamRef.current) keepPowerUpInStep(node);
       if (node.shadowRoot) keepHostLineMarks(node.shadowRoot, lineMarksRef.current, onHostLineMarkRef.current);
+      if (node.shadowRoot) keepNoteGutterMarks(node.shadowRoot, noteGutterMarksFor(context.id), (id) => showNoteRef.current?.(id));
       prefetchWholeFile(context.id);
       const itemId = context.id;
       requestAnimationFrame(() => applyItemHighlights(node, itemId));
@@ -3113,7 +3148,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
         // (no line/side/suggestion; they DO surface source + profile badges).
         const sig = scope === 'file'
           ? JSON.stringify([
-              'F', a.id, a.text ?? '', a.source ?? '', a.author ?? '',
+              'F', a.id, a.type, a.kind ?? '', a.noteCollapsed ? 1 : 0, a.fromNote?.kind ?? '', a.forClaude ?? '',
+              a.text ?? '', a.source ?? '', a.author ?? '',
               a.reviewProfileLabel ?? '', a.conventionalLabel ?? '',
               (a.decorations ?? []).join(','), a.createdAt ?? 0, a.reasoning ?? '',
               (a.images ?? []).map((image) => image.path),
@@ -3123,7 +3159,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
               a.text ?? '', a.suggestedCode ?? '', a.originalCode ?? '',
               a.conventionalLabel ?? '', (a.decorations ?? []).join(','),
               a.severity ?? '', a.reasoning ?? '', a.author ?? '',
-              a.reviewProfileLabel ?? '', a.source ?? '', a.createdAt ?? 0,
+              a.reviewProfileLabel ?? '', a.source ?? '', a.createdAt ?? 0, a.kind ?? '',
+              a.noteCollapsed ? 1 : 0, a.fromNote?.kind ?? '', a.fromNote?.text ?? '', a.forClaude ?? '',
             ]);
         map.set(a.filePath, `${map.get(a.filePath) ?? ''}${sig}\n`);
       }
@@ -4419,7 +4456,8 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
   const getMinimapScroller = useCallback(() => scrollRef.current, []);
 
   // The host's line marks: buttons inside each file's shadow root, so only a view of one file can say which file's lines.
-  const lineMarksCss = lineMarks.length > 0 ? HOST_LINE_MARKS_CSS : '';
+  // The hidden-note dots' CSS is always there, so hiding the first note does not change the options (a redraw).
+  const lineMarksCss = `${lineMarks.length > 0 ? HOST_LINE_MARKS_CSS : ''}${NOTE_GUTTER_MARKS_CSS}`;
 
   const options = useMemo<CodeViewOptions<DiffAnnotationMetadata>>(
     () => ({

@@ -60,6 +60,12 @@ interface AnnotationToolbarProps {
    * switch to a comment.
    */
   askOnly?: boolean;
+  /**
+   * What the optional second field holds: suggested code (the default), or,
+   * for a comment made from a note, a "Note for Claude" (how to phrase it,
+   * what to check). Only the field's words and behaviour change.
+   */
+  suggestionField?: 'code' | 'note-for-claude';
 }
 
 // The 338px border box contains the 320px composer, padding, and border.
@@ -137,7 +143,9 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   onViewAIResponse,
   aiHistoryMessages = [],
   askOnly = false,
+  suggestionField = 'code',
 }) => {
+  const forClaude = suggestionField === 'note-for-claude';
   const FeedbackTools = useContext(LineFeedbackToolsContext);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const coarsePointer = hasPrimaryCoarsePointer();
@@ -343,8 +351,8 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
           {showSuggestedCode ? (
             <div className="mt-2">
               <div className="flex items-center justify-between mb-1">
-                <span className="text-xs text-muted-foreground">Suggested code</span>
-                <button
+                <span className="text-xs text-muted-foreground">{forClaude ? 'Note for Claude' : 'Suggested code'}</span>
+                {!forClaude && <button
                   onClick={() => setShowCodeModal(true)}
                   className="p-0.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
                   title="Expand editor"
@@ -352,19 +360,20 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                   <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5v-4m0 4h-4m4 0l-5-5" />
                   </svg>
-                </button>
+                </button>}
               </div>
               <textarea
                 ref={suggestedCodeRef}
                 value={suggestedCode}
                 onChange={(e) => setSuggestedCode(e.target.value)}
-                placeholder="Enter code suggestion..."
-                className="suggested-code-input"
-                rows={4}
+                placeholder={forClaude ? 'How to phrase it, what to check…' : 'Enter code suggestion...'}
+                aria-label={forClaude ? 'Note for Claude' : undefined}
+                className={forClaude ? 'w-full px-3 py-2 bg-muted rounded-lg text-xs leading-5 resize-y border-0 focus:outline-none focus:ring-1 focus:ring-primary/50 placeholder:text-muted-foreground' : 'suggested-code-input'}
+                rows={forClaude ? 3 : 4}
                 autoFocus={!coarsePointer}
-                spellCheck={false}
+                spellCheck={forClaude}
                 onKeyDown={(e) => {
-                  if (e.key === 'Tab') {
+                  if (e.key === 'Tab' && !forClaude) {
                     handleTabIndent(e);
                   } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
                     submitWithTags();
@@ -377,7 +386,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               onClick={() => {
                 setShowSuggestedCode(true);
 
-                const prefill = !suggestedCode && selectedOriginalCode;
+                const prefill = !forClaude && !suggestedCode && selectedOriginalCode;
                 if (prefill) {
                   setSuggestedCode(selectedOriginalCode);
 
@@ -395,7 +404,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
               <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
               </svg>
-              Add suggested code
+              {forClaude ? 'Add a note for Claude' : 'Add suggested code'}
             </button>
           )}
 

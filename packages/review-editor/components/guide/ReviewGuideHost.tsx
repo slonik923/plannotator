@@ -4,6 +4,8 @@ import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
 import { storage } from '@plannotator/ui/utils/storage';
 import { chapterDiagramRenderer, overviewDiagramRenderer } from './overviewDiagram';
+import { GuideChapterNotes } from './GuideChapterNotes';
+import { useNoteActions } from '../noteActions';
 
 /**
  * The review app's guide host: adapts ReviewState into the narrow contract the
@@ -33,8 +35,28 @@ export const ReviewGuideHost: React.FC<{
   globalComments?: GuideGlobalComments;
   /** The top bar's Collapse all (GuideDiffControls): folds or opens every file card. */
   collapseAll?: GuideHostValue['collapseAll'];
-}> = ({ children, globalComments, collapseAll }) => {
+  /** Each chapter's files, in guide order: its foot lists the agent's notes on them. */
+  chapterFiles?: readonly (readonly string[])[];
+}> = ({ children, globalComments, collapseAll, chapterFiles }) => {
   const state = useReviewState();
+
+  // A chapter's notes at its foot: every note on the diff (NoteActions.notes,
+  // whatever the group switches say, so a hidden group still offers "Show"),
+  // falling back to the diff's list when App provides no note actions. The
+  // "Everything else" card (index past the chapters) lists none.
+  const noteActions = useNoteActions();
+  const notesAnnotations = noteActions?.notes ?? state.allAnnotations;
+  const hiddenNoteIds = noteActions?.hiddenNoteIds;
+  const noteStatuses = noteActions?.statuses;
+  const onNavigateToAnnotation = state.onNavigateToAnnotation;
+  const renderSectionFooter = useCallback(
+    (index: number) => {
+      const files = chapterFiles?.[index];
+      if (!files) return null;
+      return <GuideChapterNotes annotations={notesAnnotations} chapterFiles={files} onReveal={onNavigateToAnnotation} hiddenNoteIds={hiddenNoteIds} statuses={noteStatuses} />;
+    },
+    [chapterFiles, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses],
+  );
 
   const getDiffRendererProps = useCallback(
     ({ focused }: GuideDiffRendererContext): InAppRendererProps => ({
@@ -107,8 +129,9 @@ export const ReviewGuideHost: React.FC<{
       diagramFoldStore: storage,
       ...(globalComments ? { globalComments } : {}),
       ...(collapseAll ? { collapseAll } : {}),
+      ...(chapterFiles ? { renderSectionFooter } : {}),
     }),
-    [state.files, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll],
+    [state.files, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter],
   );
 
   return <GuideHostProvider value={value}>{children}</GuideHostProvider>;

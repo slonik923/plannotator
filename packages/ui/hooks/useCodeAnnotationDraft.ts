@@ -46,6 +46,14 @@ interface DraftData {
    * still cleared, keeping #948's clear-everything semantics untouched.
    */
   autoViewSuppressed?: string[];
+  /**
+   * Agent notes the reviewer hid one by one (code review's note ×). Presentation
+   * state, so it is applied as soon as the draft loads, with no restore click:
+   * a hidden note stays hidden across a reload of the same review target.
+   */
+  hiddenNoteIds?: string[];
+  /** Notes shown one by one while their group is hidden (a click on a gutter dot). Same handling as `hiddenNoteIds`. */
+  shownNoteIds?: string[];
   draftGeneration?: number;
   /**
    * Set by the review server (never by the client) when a draft is served
@@ -58,6 +66,11 @@ interface DraftData {
 
 function readDraftGeneration(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** A saved list of ids, keeping only strings (a draft is data from disk). */
+function idList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
 }
 
 function formatTimeAgo(ts: number): string {
@@ -83,6 +96,12 @@ interface UseCodeAnnotationDraftOptions {
   submitted: boolean;
   /** Hosts with independent review-progress storage omit viewed state from drafts. */
   persistViewedFiles?: boolean;
+  /** Notes the reviewer hid one by one; saved with the draft of this target. */
+  hiddenNoteIds?: ReadonlySet<string>;
+  /** Notes shown one by one under a hidden group; saved with the draft of this target. */
+  shownNoteIds?: ReadonlySet<string>;
+  /** Receives the per-note hidden and shown ids a loaded draft carries (mount, or a switch onto another target). */
+  onHiddenNoteIdsLoaded?: (ids: string[], shownIds: string[]) => void;
   /** Receives the unsent items found on a target the session switched onto
    *  in place (#1590), already filtered to ids the session neither holds nor
    *  deleted. The host adds them to its state; autosave then saves the merge.
@@ -98,6 +117,10 @@ export interface CodeDraftMergeItems {
   annotations: CodeAnnotation[];
   descriptionAnnotations: Annotation[];
   commentAnnotations: CommentAnnotation[];
+  /** Notes the target's draft hides. */
+  hiddenNoteIds?: string[];
+  /** Notes the target's draft shows one by one under a hidden group. */
+  shownNoteIds?: string[];
   /** The server served the draft for a patch other than it was saved on. */
   patchChanged: boolean;
 }
@@ -137,6 +160,9 @@ export function useCodeAnnotationDraft({
   commentAnnotations = [],
   viewedFiles,
   autoViewSuppressed,
+  hiddenNoteIds,
+  shownNoteIds,
+  onHiddenNoteIdsLoaded,
   isApiMode,
   submitted,
   onDraftTargetMerge,
@@ -199,6 +225,8 @@ export function useCodeAnnotationDraft({
   loadTimeoutRef.current = targetLoadTimeoutMs;
   const onMergeRef = useRef(onDraftTargetMerge);
   onMergeRef.current = onDraftTargetMerge;
+  const onHiddenLoadedRef = useRef(onHiddenNoteIdsLoaded);
+  onHiddenLoadedRef.current = onHiddenNoteIdsLoaded;
   const latestRef = useRef({ annotations, descriptionAnnotations, commentAnnotations });
   latestRef.current = { annotations, descriptionAnnotations, commentAnnotations };
   // Ids the reviewer removed during this session, so a later merge offer
@@ -244,6 +272,9 @@ export function useCodeAnnotationDraft({
           + (Array.isArray(data?.descriptionAnnotations) ? data.descriptionAnnotations.length : 0)
           + (Array.isArray(data?.commentAnnotations) ? data.commentAnnotations.length : 0);
         const viewedCount = persistViewedRef.current && Array.isArray(data?.viewedFiles) ? data.viewedFiles.length : 0;
+        const loadedHidden = idList(data?.hiddenNoteIds);
+        const loadedShown = idList(data?.shownNoteIds);
+        if (loadedHidden.length > 0 || loadedShown.length > 0) onHiddenLoadedRef.current?.(loadedHidden, loadedShown);
         if (annotationCount > 0 || viewedCount > 0) {
           draftDataRef.current = data;
           setDraftBanner({
@@ -284,9 +315,11 @@ export function useCodeAnnotationDraft({
     //     (review App.tsx) before the user does anything.
     //   - external/SSE annotations (source-tagged, e.g. an eslint plugin) arrive
     //     via `allAnnotations` and have their own lifecycle, separate from the draft.
-    if (annotations.some((a) => !a.source) || descriptionAnnotations.length > 0 || commentAnnotations.length > 0) hasHadAnnotationsRef.current = true;
+    // Hiding a note is a reviewer's action too, so it counts as engagement.
+    const hiddenCount = (hiddenNoteIds?.size ?? 0) + (shownNoteIds?.size ?? 0);
+    if (annotations.some((a) => !a.source) || descriptionAnnotations.length > 0 || commentAnnotations.length > 0 || hiddenCount > 0) hasHadAnnotationsRef.current = true;
 
-    const isEmpty = annotations.length === 0 && descriptionAnnotations.length === 0 && commentAnnotations.length === 0 && (!persistViewedFiles || viewedFiles.size === 0);
+    const isEmpty = annotations.length === 0 && descriptionAnnotations.length === 0 && commentAnnotations.length === 0 && hiddenCount === 0 && (!persistViewedFiles || viewedFiles.size === 0);
     // Leave the server alone for an empty state until the user has actually had
     // annotations this session. This preserves an unrestored draft sitting on disk
     // at mount (the draft-recovery banner can still offer it).
@@ -328,6 +361,8 @@ export function useCodeAnnotationDraft({
         ...(persistViewedFiles && autoViewSuppressed && autoViewSuppressed.size > 0
           ? { autoViewSuppressed: [...autoViewSuppressed] }
           : {}),
+        ...(hiddenNoteIds && hiddenNoteIds.size > 0 ? { hiddenNoteIds: [...hiddenNoteIds] } : {}),
+        ...(shownNoteIds && shownNoteIds.size > 0 ? { shownNoteIds: [...shownNoteIds] } : {}),
         draftGeneration,
         ts: Date.now(),
       };
@@ -358,7 +393,7 @@ export function useCodeAnnotationDraft({
         if (!mountedRef.current && !switchPausedRef.current) save().catch(() => {});
       });
     };
-  }, [annotations, descriptionAnnotations, commentAnnotations, viewedFiles, autoViewSuppressed, isApiMode, submitted, saveNudge, persistViewedFiles, transport]);
+  }, [annotations, descriptionAnnotations, commentAnnotations, viewedFiles, autoViewSuppressed, hiddenNoteIds, shownNoteIds, isApiMode, submitted, saveNudge, persistViewedFiles, transport]);
 
   // A failure box's Reload (ui's RegionBoundary) sends the save waiting for the pause first.
   useEffect(() => flushBeforeReload(async () => {
@@ -484,8 +519,11 @@ export function useCodeAnnotationDraft({
         annotations: fresh(draft.codeAnnotations),
         descriptionAnnotations: fresh(draft.descriptionAnnotations),
         commentAnnotations: fresh(draft.commentAnnotations),
+        ...(idList(draft.hiddenNoteIds).length > 0 ? { hiddenNoteIds: idList(draft.hiddenNoteIds) } : {}),
+        ...(idList(draft.shownNoteIds).length > 0 ? { shownNoteIds: idList(draft.shownNoteIds) } : {}),
         patchChanged: draft.patchChanged === true,
       };
+      if (items.hiddenNoteIds || items.shownNoteIds) onHiddenLoadedRef.current?.(items.hiddenNoteIds ?? [], items.shownNoteIds ?? []);
       if (items.annotations.length + items.descriptionAnnotations.length + items.commentAnnotations.length > 0) {
         onMergeRef.current?.(items);
       }

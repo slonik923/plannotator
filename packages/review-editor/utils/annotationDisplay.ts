@@ -54,6 +54,10 @@ export function lineAnnotationMetadata(ann: CodeAnnotation): DiffAnnotationMetad
     createdAt: ann.createdAt,
     reviewProfileLabel: ann.reviewProfileLabel,
     source: ann.source,
+    ...(ann.type === 'note' && ann.kind ? { noteKind: ann.kind } : {}),
+    ...(ann.type === 'note' && ann.noteCollapsed ? { noteCollapsed: true } : {}),
+    ...(ann.fromNote ? { fromNote: ann.fromNote } : {}),
+    ...(ann.forClaude ? { forClaude: ann.forClaude } : {}),
     copyText: ann.text ? commentCopyText(ann) : undefined,
   };
 }

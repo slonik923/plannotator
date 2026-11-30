@@ -15,6 +15,9 @@ import { ConfirmDialog } from '@plannotator/ui/components/ConfirmDialog';
 import { Settings } from '@plannotator/ui/components/Settings';
 import { ExitButton } from '@plannotator/ui/components/ToolbarButtons';
 import { buildDecisionSpec, type DecisionActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
+import { filterHiddenNotes, isAwaitingWording, isNoteAnnotation, markHiddenNotes, noteGroup, noteStatuses, orderCommentsAfterNotes, withNoteHidden, withNoteShown, withoutNotes, type NoteIdState } from '@plannotator/ui/utils/noteAnnotations';
+import { applyAgentWordings, buildCommentFromNote, exportWordingRequests } from './utils/agentWording';
+import { NoteActionsProvider, type NoteActions } from './components/noteActions';
 import { installPlainTextPaste } from '@plannotator/ui/utils/pasteInsert';
 import { DecisionControl, DecisionNoteDialog, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import {
@@ -1449,11 +1452,16 @@ const ReviewApp: React.FC = () => {
   const allAnnotations = useMemo(() => {
     if (externalAnnotations.length === 0) return annotations;
 
-    const local = annotations.filter(a => {
+    // The agent's final wording for a comment that waited for it
+    // (`replaces: <draft id>`) takes that draft's place.
+    const swapped = applyAgentWordings(annotations, externalAnnotations);
+    const externals = swapped.external;
+    const local = swapped.local.filter(a => {
       if (!a.source) return true;
-      return !externalAnnotations.some(ext =>
+      return !externals.some(ext =>
         ext.source === a.source &&
         ext.type === a.type &&
+        (ext.kind ?? '') === (a.kind ?? '') &&
         ext.filePath === a.filePath &&
         ext.lineStart === a.lineStart &&
         ext.lineEnd === a.lineEnd &&
@@ -1461,15 +1469,100 @@ const ReviewApp: React.FC = () => {
       );
     });
 
-    return [...local, ...externalAnnotations];
+    return [...local, ...externals];
   }, [annotations, externalAnnotations]);
   const allAnnotationsRef = useRef(allAnnotations);
   allAnnotationsRef.current = allAnnotations;
+  // What the reviewer sees: agent-written notes (`type: 'note'`) drop out of
+  // the diff, the sidebar, file-tree counts and guide chapter lists while
+  // their group's switch is off (Notes, or Used by for `kind: 'used-by'`).
+  // Drafts still save `allAnnotations`, so a hidden note is never lost.
+  const showNotes = useConfigValue('reviewShowNotes');
+  const showUsedBy = useConfigValue('reviewShowUsedBy');
+  const hiddenGroups = useMemo(() => ({ notes: !showNotes, usedBy: !showUsedBy }), [showNotes, showUsedBy]);
+  const hiddenGroupsRef = useRef(hiddenGroups);
+  hiddenGroupsRef.current = hiddenGroups;
+  // Per-note state, saved with this target's draft (useCodeAnnotationDraft) so
+  // it survives a reload: notes hidden one by one (a note's ×), and notes shown
+  // one by one under a hidden group (a click on the note's gutter dot). A
+  // hidden note, by itself or by its group, keeps its dot in the diff; only
+  // its card goes.
+  const [noteIdState, setNoteIdState] = useState<NoteIdState>(() => ({ hiddenIds: new Set(), shownIds: new Set() }));
+  const hiddenNoteIds = noteIdState.hiddenIds;
+  const shownNoteIds = noteIdState.shownIds;
+  const setShownNoteIds = useCallback((update: (prev: ReadonlySet<string>) => ReadonlySet<string>) => {
+    setNoteIdState(prev => {
+      const shownIds = update(prev.shownIds);
+      return shownIds === prev.shownIds ? prev : { ...prev, shownIds };
+    });
+  }, []);
+  const hideNote = useCallback((id: string) => setNoteIdState(prev => withNoteHidden(prev, id)), []);
+  const showNote = useCallback((id: string) => {
+    const note = allAnnotationsRef.current.find(a => a.id === id);
+    setNoteIdState(prev => withNoteShown(prev, note ?? { id, type: 'comment' }, hiddenGroupsRef.current));
+  }, []);
+  // Toggling a group starts it afresh: notes shown one by one under it go back to following it.
+  const previousGroups = useRef(hiddenGroups);
+  useEffect(() => {
+    const before = previousGroups.current;
+    previousGroups.current = hiddenGroups;
+    if (before.notes === hiddenGroups.notes && before.usedBy === hiddenGroups.usedBy) return;
+    setShownNoteIds(prev => {
+      if (prev.size === 0) return prev;
+      const kept = [...prev].filter(id => {
+        const note = allAnnotationsRef.current.find(a => a.id === id);
+        if (!note) return true;
+        const g = noteGroup(note) === 'used-by' ? 'usedBy' : 'notes';
+        return before[g] === hiddenGroups[g];
+      });
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+  }, [hiddenGroups, setShownNoteIds]);
+  const handleHiddenNoteIdsLoaded = useCallback((ids: string[], shownIds: string[]) => {
+    setNoteIdState(prev => ({
+      hiddenIds: ids.length > 0 ? new Set([...prev.hiddenIds, ...ids]) : prev.hiddenIds,
+      shownIds: shownIds.length > 0 ? new Set([...prev.shownIds, ...shownIds]) : prev.shownIds,
+    }));
+  }, []);
+  // The lists (sidebar, file-tree counts) leave out a hidden group's notes,
+  // except those shown one by one.
+  const visibleAnnotations = useMemo(
+    () => filterHiddenNotes(allAnnotations, hiddenGroups, shownNoteIds),
+    [allAnnotations, hiddenGroups, shownNoteIds],
+  );
+  // Notes are reading aids, not feedback: never sent to the agent or posted.
+  // A comment made from a note that waits for the agent's wording goes to
+  // the agent in its own section (exportWordingRequests), not as feedback.
+  const feedbackAnnotations = useMemo(
+    () => withoutNotes(allAnnotations).filter(a => !isAwaitingWording(a)),
+    [allAnnotations],
+  );
+  const wordingRequestCount = useMemo(() => allAnnotations.filter(isAwaitingWording).length, [allAnnotations]);
   // Inline comments exclude outdated anchors and comments bound to another
   // local target; the sidebar still retains the session-wide list.
+  const onDiffTarget = useCallback(
+    (a: CodeAnnotation) => !a.outdated && (!a.localReviewTarget || a.localReviewTarget === localDraftTarget),
+    [localDraftTarget],
+  );
+  const noteVisibility = useMemo(
+    () => ({ groups: hiddenGroups, hiddenIds: hiddenNoteIds, shownIds: shownNoteIds }),
+    [hiddenGroups, hiddenNoteIds, shownNoteIds],
+  );
+  // A comment made from a note is drawn right after that note on its line.
   const diffAnnotations = useMemo(
-    () => allAnnotations.filter(a => !a.outdated && (!a.localReviewTarget || a.localReviewTarget === localDraftTarget)),
-    [allAnnotations, localDraftTarget],
+    () => orderCommentsAfterNotes(
+      // Every note, hidden or not: a hidden one (by itself or by its group) is drawn as its gutter dot.
+      markHiddenNotes(allAnnotations.filter(onDiffTarget), noteVisibility),
+    ),
+    [allAnnotations, onDiffTarget, noteVisibility],
+  );
+  // Each note's status ("In review", "Waiting for Claude") from the comments made of it.
+  const noteStatusById = useMemo(() => noteStatuses(allAnnotations), [allAnnotations]);
+  // Every note on the diff, whatever the group switches say: the guide's
+  // chapter lists count a hidden group and offer to show it.
+  const diffNotes = useMemo(
+    () => allAnnotations.filter(a => isNoteAnnotation(a) && onDiffTarget(a)),
+    [allAnnotations, onDiffTarget],
   );
 
   // Auto-save code annotation drafts
@@ -1480,6 +1573,9 @@ const ReviewApp: React.FC = () => {
     commentAnnotations,
     viewedFiles,
     autoViewSuppressed,
+    hiddenNoteIds,
+    shownNoteIds,
+    onHiddenNoteIdsLoaded: handleHiddenNoteIdsLoaded,
     isApiMode: !!origin,
     submitted: !!submitted,
     onDraftTargetMerge: (items) => draftTargetMergeRef.current(items),
@@ -3174,6 +3270,16 @@ const ReviewApp: React.FC = () => {
     return true;
   }, [files, identity, withPRContext, addCodeAnnotationsWithHistory]);
 
+  // "Comment" on a note: a postable comment on the note's lines, linked to it.
+  const handleCommentFromNote = useCallback((noteId: string, input: { text: string; forClaude: string }): boolean => {
+    const note = allAnnotationsRef.current.find(a => a.id === noteId && isNoteAnnotation(a));
+    if (!note) return false;
+    const comment = buildCommentFromNote(note, input, { id: generateId(), createdAt: Date.now(), author: identity });
+    if (!comment) return false;
+    addCodeAnnotationsWithHistory([withPRContext(comment)]);
+    return true;
+  }, [identity, withPRContext, addCodeAnnotationsWithHistory]);
+
   // --- Call tree (phase 1): a "Call tree" entry on each hunk Call flow can draw
   // a tree for, opening that tree in the Call flow tab, rooted at the function
   // around the hunk. No server change: the existing analysis is re-read here.
@@ -4590,6 +4696,9 @@ const ReviewApp: React.FC = () => {
       setSelectedAnnotationId(null);
       return;
     }
+    // Going to a note (sidebar, a guide chapter's list) always shows it, even
+    // when the reviewer hid it one by one.
+    showNote(id);
     const annotation = allAnnotationsRef.current.find(a => a.id === id);
     // An annotation that's gone (deleted) or filtered out of the active
     // PR/diff-scope has nothing in the current diff to scroll to or highlight,
@@ -4652,7 +4761,17 @@ const ReviewApp: React.FC = () => {
     }
     setSelectedAnnotationId(id);
     setScrollTargetAnnotation(prev => ({ id, token: (prev?.token ?? 0) + 1 }));
-  }, [files, handleFileSwitch, prMetadata, prDiffScope, guideOpen, openCallFlowPanel, handleFileViewChange, openRepoFile, visiblePaths]);
+  }, [files, handleFileSwitch, prMetadata, prDiffScope, guideOpen, openCallFlowPanel, handleFileViewChange, openRepoFile, visiblePaths, showNote]);
+
+  const noteActions = useMemo<NoteActions>(() => ({
+    hideNote,
+    showNote,
+    commentFromNote: handleCommentFromNote,
+    hiddenNoteIds,
+    statuses: noteStatusById,
+    revealAnnotation: handleNavigateToAnnotation,
+    notes: diffNotes,
+  }), [hideNote, showNote, handleCommentFromNote, hiddenNoteIds, noteStatusById, handleNavigateToAnnotation, diffNotes]);
 
   const agentsPanel = useAgentsPanelSlots({
     enabled: !!origin && agentJobs.capabilities?.available === true,
@@ -4954,21 +5073,23 @@ const ReviewApp: React.FC = () => {
     // otherwise exportReviewFeedback([]) prepends "No feedback provided." ahead
     // of the description/comment notes, which contradicts them.
     const parts: string[] = [];
-    if (allAnnotations.length > 0) {
-      parts.push(exportReviewFeedback(allAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel));
+    if (feedbackAnnotations.length > 0) {
+      parts.push(exportReviewFeedback(feedbackAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel));
     }
     if (visibleEditorAnnotations.length > 0) {
       parts.push(exportEditorAnnotations(visibleEditorAnnotations).trim());
     }
+    const wording = exportWordingRequests(allAnnotations, window.location.origin);
+    if (wording) parts.push(wording.trim());
     const prose = buildProseFeedback(visibleDescriptionAnnotations, visibleCommentAnnotations, prContext?.body);
     if (prose) parts.push(prose);
     // Fall back to the standard "no feedback" message only when there's nothing.
     return parts.length > 0
       ? parts.join('\n\n')
       : exportReviewFeedback([], prMetadata, feedbackDiffContext, prReviewScopeLabel);
-  }, [allAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel, visibleEditorAnnotations, visibleDescriptionAnnotations, prContext?.body, visibleCommentAnnotations]);
+  }, [feedbackAnnotations, allAnnotations, prMetadata, feedbackDiffContext, prReviewScopeLabel, visibleEditorAnnotations, visibleDescriptionAnnotations, prContext?.body, visibleCommentAnnotations]);
 
-  const totalAnnotationCount = allAnnotations.length + visibleEditorAnnotations.length + visibleDescriptionAnnotations.length + visibleCommentAnnotations.length;
+  const totalAnnotationCount = feedbackAnnotations.length + wordingRequestCount + visibleEditorAnnotations.length + visibleDescriptionAnnotations.length + visibleCommentAnnotations.length;
 
   // Copy the same full feedback the agent gets (code + editor + PR description +
   // PR comment notes), not just code annotations. Defined after feedbackMarkdown
@@ -5011,7 +5132,7 @@ const ReviewApp: React.FC = () => {
           draftGeneration: getDraftGeneration(),
           approved: false,
           feedback: feedbackMarkdown,
-          annotations: allAnnotations,
+          annotations: feedbackAnnotations,
           ...(effectiveAgent && { agentSwitch: effectiveAgent }),
         })),
       }).catch(throwUnreachable);
@@ -5040,7 +5161,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, feedbackMarkdown, allAnnotations, getDraftGeneration, flushReviewProgress]);
+  }, [feedbackUrl, feedbackMarkdown, feedbackAnnotations, getDraftGeneration, flushReviewProgress]);
 
   // Exit review session without sending any feedback
   const handleExit = useCallback(async () => {
@@ -5083,7 +5204,7 @@ const ReviewApp: React.FC = () => {
           note: options?.note,
           withAnnotations: options?.withAnnotations === true,
           feedbackMarkdown,
-          annotations: allAnnotations,
+          annotations: feedbackAnnotations,
         }))),
       }).catch(throwUnreachable);
       if (await noteServerSessionMismatch(res)) {
@@ -5111,7 +5232,7 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, allAnnotations, flushReviewProgress]);
+  }, [feedbackUrl, getDraftGeneration, feedbackMarkdown, feedbackAnnotations, flushReviewProgress]);
   // The failure toast's Retry and Copy feedback read the page when clicked:
   // Retry runs the latest handler, Copy copies what that handler would send.
   const latestDecision = {
@@ -5123,7 +5244,7 @@ const ReviewApp: React.FC = () => {
       note: options?.note,
       withAnnotations: options?.withAnnotations === true,
       feedbackMarkdown,
-      annotations: allAnnotations,
+      annotations: feedbackAnnotations,
     }).feedback,
   };
   const retryDecisionRef = useRef(latestDecision);
@@ -6019,6 +6140,7 @@ const ReviewApp: React.FC = () => {
     <CompactLayoutQueryProvider value={PHONE_REVIEW_LAYOUT_MEDIA_QUERY}>
     <ThemeProvider defaultTheme="dark" manageFavicon>
       <TooltipProvider>
+      <NoteActionsProvider value={noteActions}>
       <ReviewStateProvider value={reviewStateValue}>
       <JobLogsProvider value={jobLogsValue}>
       {isSwitchingPRScope && <PRSwitchOverlay />}
@@ -6495,7 +6617,7 @@ const ReviewApp: React.FC = () => {
                 scrollHighlightIndex={isAllFilesActive && allFilesVisibleFile ? files.findIndex(f => f.path === allFilesVisibleFile) : undefined}
                 onSelectFile={(index) => completeNavigatorSelection(() => handleFilePreview(index))}
                 onDoubleClickFile={(index) => completeNavigatorSelection(() => handleFilePinned(index))}
-                annotations={allAnnotations}
+                annotations={visibleAnnotations}
                 viewedFiles={viewedFiles}
                 hideViewedFiles={hideViewedFiles}
                 onToggleHideViewed={() => setHideViewedFiles(prev => !prev)}
@@ -6690,7 +6812,7 @@ const ReviewApp: React.FC = () => {
                 extraTabs={sidebarExtraTabs}
                 presentation={isCompactTouchLayout ? 'overlay' : 'panel'}
                 activeTab={reviewSidebar.activeTab}
-                annotations={allAnnotations}
+                annotations={visibleAnnotations}
                 files={files}
                 selectedAnnotationId={selectedAnnotationId}
                 onSelectAnnotation={handleSelectAnnotation}
@@ -6768,7 +6890,7 @@ const ReviewApp: React.FC = () => {
               </div>
               <div className="flex-1 overflow-auto p-4">
                 <div className="text-xs text-muted-foreground mb-2">
-                  {allAnnotations.length} annotation{allAnnotations.length !== 1 ? 's' : ''}
+                  {feedbackAnnotations.length} annotation{feedbackAnnotations.length !== 1 ? 's' : ''}
                 </div>
                 <pre className="export-code-block whitespace-pre-wrap">
                   {feedbackMarkdown}
@@ -7000,6 +7122,7 @@ const ReviewApp: React.FC = () => {
     {reviewToaster}
     </JobLogsProvider>
     </ReviewStateProvider>
+      </NoteActionsProvider>
     </TooltipProvider>
     </ThemeProvider>
     </CompactLayoutQueryProvider>

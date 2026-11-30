@@ -47,6 +47,12 @@ interface UseAnnotationToolbarArgs {
    * (or a touch screen's expanded composer) opens only after Comment.
    */
   chooser?: boolean;
+  /**
+   * Saves a comment made from a note (`startCommentFromNote`): the comment box
+   * holds its words and the suggested-code field holds the note for Claude.
+   * Returns whether a comment was made. Absent: notes cannot be commented.
+   */
+  onCommentFromNote?: (noteId: string, input: { text: string; forClaude: string }) => boolean;
 }
 
 // Per-range draft storage (survives component remounts, e.g. file switches)
@@ -70,7 +76,7 @@ function draftKey(filePath: string, range: SelectedLineRange): string {
   return `${filePath}:${range.side}:${start}-${end}`;
 }
 
-export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelection, onAddAnnotation, onEditAnnotation, askOnly = false, chooser = false }: UseAnnotationToolbarArgs) {
+export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelection, onAddAnnotation, onEditAnnotation, askOnly = false, chooser = false, onCommentFromNote }: UseAnnotationToolbarArgs) {
   const visibleBounds = useVisibleViewportBounds(16);
   const expandedComposerRequired = !askOnly && shouldUseExpandedComposer({
     bounds: visibleBounds,
@@ -90,6 +96,8 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
   const [showCommentModal, setShowCommentModal] = useState(false);
   const [modalLayout, setModalLayout] = useState<'horizontal' | 'vertical'>('horizontal');
   const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
+  /** The note a comment is being made from ("Comment" on a note), if any. */
+  const [commentingNote, setCommentingNote] = useState<CodeAnnotation | null>(null);
   const [conventionalLabel, setConventionalLabel] = useState<ConventionalLabel | null>(null);
   const [decorations, setDecorations] = useState<ConventionalDecoration[]>([]);
   /** The chooser is showing (only with `chooser`): nothing of the comment box yet. */
@@ -100,8 +108,9 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
   formRef.current = { commentText, suggestedCode, showSuggestedCode, conventionalLabel, decorations };
   const toolbarStateRef = useRef(toolbarState);
   toolbarStateRef.current = toolbarState;
-  const editingRef = useRef(editingAnnotationId);
-  editingRef.current = editingAnnotationId;
+  const editingRef = useRef<string | null>(editingAnnotationId);
+  // A comment from a note is not a range draft either: it is never parked in the draft store.
+  editingRef.current = editingAnnotationId ?? commentingNote?.id ?? null;
   const currentDraftKeyRef = useRef<string | null>(null);
   const wasFocusedRef = useRef(isFocused);
 
@@ -157,6 +166,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     setShowCodeModal(false);
     setShowCommentModal(false);
     setEditingAnnotationId(null);
+    setCommentingNote(null);
     setConventionalLabel(null);
     setDecorations([]);
     setChoosing(false);
@@ -249,7 +259,10 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     const code = hasCode ? suggestedCode : undefined;
     const original = hasCode && selectedOriginalCode ? selectedOriginalCode : undefined;
 
-    if (editingAnnotationId) {
+    if (commentingNote) {
+      // The suggested-code field is the note for Claude here.
+      if (!onCommentFromNote?.(commentingNote.id, { text: commentText, forClaude: suggestedCode })) return;
+    } else if (editingAnnotationId) {
       // Edit path: pass null explicitly so a cleared label is removed from the annotation
       onEditAnnotation(editingAnnotationId, text, code, original, conventionalLabel, decorations);
     } else {
@@ -272,10 +285,11 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
 
     clearDraft();
     resetForm();
-  }, [toolbarState, commentText, suggestedCode, selectedOriginalCode, editingAnnotationId, conventionalLabel, decorations, onAddAnnotation, onEditAnnotation, clearDraft, resetForm]);
+  }, [toolbarState, commentText, suggestedCode, selectedOriginalCode, editingAnnotationId, commentingNote, conventionalLabel, decorations, onAddAnnotation, onEditAnnotation, onCommentFromNote, clearDraft, resetForm]);
 
   // Start editing an existing annotation
   const startEdit = useCallback((annotation: CodeAnnotation) => {
+    setCommentingNote(null);
     setEditingAnnotationId(annotation.id);
     setCommentText(annotation.text || '');
     setSuggestedCode(annotation.suggestedCode || '');
@@ -305,6 +319,15 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
       },
     });
   }, [expandedComposerRequired, visibleBounds]);
+
+  // "Comment" on a note: the same comment box, on the note's lines, opened
+  // with the note's text to keep or rewrite; its suggested-code field becomes
+  // the note for Claude. Saving makes a new comment (the note stays).
+  const startCommentFromNote = useCallback((note: CodeAnnotation) => {
+    startEdit({ ...note, text: note.text ?? '', suggestedCode: undefined, originalCode: undefined, conventionalLabel: undefined, decorations: undefined });
+    setEditingAnnotationId(null);
+    setCommentingNote(note);
+  }, [startEdit]);
 
   // Dismiss: save draft and hide toolbar
   const handleDismiss = useCallback(() => {
@@ -433,6 +456,7 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     modalLayout,
     setModalLayout,
     editingAnnotationId,
+    commentingNote,
     conventionalLabel,
     setConventionalLabel,
     decorations,
@@ -451,5 +475,6 @@ export function useAnnotationToolbar({ patch, filePath, isFocused, onLineSelecti
     choosing,
     chooseComment,
     startEdit,
+    startCommentFromNote,
   };
 }

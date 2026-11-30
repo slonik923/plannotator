@@ -6,6 +6,10 @@ import { CommentMeta } from './CommentMeta';
 import { CommentActions } from './CommentActions';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { isAgentGeneratedFinding } from '../utils/explainFinding';
+import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
+import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
+import { useNoteActions } from './noteActions';
+import { CommentFromNoteMeta, HiddenNoteMarker, NoteCardActions } from './NoteParts';
 
 interface InlineAnnotationProps {
   metadata: DiffAnnotationMetadata;
@@ -33,26 +37,52 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
   explainDisabled = false,
 }) => {
   const severity = metadata.severity ? SEVERITY_STYLES[metadata.severity] : null;
+  const isNote = metadata.type === 'note';
+  const noteActions = useNoteActions();
+
+  // A note the reviewer hid one by one: a compact marker in its place.
+  if (isNote && metadata.noteCollapsed && noteActions) {
+    return <HiddenNoteMarker id={metadata.annotationId} kind={metadata.noteKind} text={metadata.text} onShow={noteActions.showNote} />;
+  }
+
+  const waiting = isAwaitingWording({ type: metadata.type, fromNote: metadata.fromNote, text: metadata.text, forClaude: metadata.forClaude });
 
   return (
     <div
-      className={`review-comment group${isSelected ? ' is-selected' : ''}`}
+      className={`review-comment group${isNote ? ' is-note' : ''}${isSelected ? ' is-selected' : ''}`}
       data-annotation-id={metadata.annotationId}
+      data-annotation-type={isNote ? 'note' : undefined}
       onClick={() => onSelect(metadata.annotationId)}
     >
+      <div className="flex items-start gap-1">
+      <div className="min-w-0 flex-1">
       <CommentMeta
         leading={
-          severity && (
-            <span className={`w-2 h-2 rounded-full flex-shrink-0 ${severity.dot}`} title={severity.label} />
-          )
+          <>
+            {isNote && <NoteKindBadge kind={metadata.noteKind} className="flex-none" />}
+            {severity && (
+              <span className={`w-2 h-2 rounded-full flex-shrink-0 ${severity.dot}`} title={severity.label} />
+            )}
+          </>
         }
         conventionalLabel={metadata.conventionalLabel}
         decorations={metadata.decorations}
-        reviewProfileLabel={metadata.reviewProfileLabel}
-        source={metadata.source}
-        author={metadata.author}
+        reviewProfileLabel={isNote ? undefined : metadata.reviewProfileLabel}
+        // A note's kind badge says enough: its source and author stay in the data, unshown.
+        source={isNote ? undefined : metadata.source}
+        author={isNote ? undefined : metadata.author}
         createdAt={metadata.createdAt}
       />
+      </div>
+      {isNote && (
+        <NoteCardActions
+          status={noteActions?.statuses.get(metadata.annotationId)}
+          onRevealComment={noteActions?.revealAnnotation}
+          onHide={noteActions ? () => noteActions.hideNote(metadata.annotationId) : undefined}
+        />
+      )}
+      </div>
+      <CommentFromNoteMeta fromNote={metadata.fromNote} forClaude={metadata.forClaude} waiting={waiting} />
       {metadata.text && (
         <ClampedCommentBody className="review-comment-body">{renderInlineMarkdown(metadata.text)}</ClampedCommentBody>
       )}
@@ -66,7 +96,8 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
           <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
         </div>
       )}
-      <CommentActions
+      {isNote && <CommentActions onComment={() => onEdit(metadata.annotationId)} selected={isSelected} />}
+      {!isNote && <CommentActions
         onEdit={() => onEdit(metadata.annotationId)}
         onExplain={isAgentGeneratedFinding(metadata, agentFindingSources) && onExplain
           ? () => onExplain(metadata.annotationId)
@@ -75,7 +106,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
         copyText={metadata.copyText}
         onDelete={() => onDelete(metadata.annotationId)}
         selected={isSelected}
-      />
+      />}
     </div>
   );
 };

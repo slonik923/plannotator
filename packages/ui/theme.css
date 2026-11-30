@@ -734,6 +734,18 @@
      * per-theme files override these. */
     --warning: oklch(0.75 0.15 85);
     --warning-foreground: oklch(0.20 0.02 260);
+    /* Note kind colours (code review's agent notes, NoteKindBadge, the
+     * hidden-note marker, "From <kind>" lines): one hue per kind, fixed rather
+     * than taken from the theme (a theme's accent can be its background).
+     * Mid lightness, so the dot and left border show on light and dark
+     * surfaces alike; the badge's words are the theme's own foreground over a
+     * faint tint, so they read as well as any text (noteKindColors.test.ts). */
+    --note-risk: oklch(0.64 0.20 25);
+    --note-question: oklch(0.72 0.16 75);
+    --note-why: oklch(0.62 0.17 255);
+    --note-reuse: oklch(0.60 0.20 305);
+    --note-used-by: oklch(0.68 0.12 195);
+    --note-other: oklch(0.62 0.01 260);
     --card-ring: rgba(255, 255, 255, 0.08);
     --card-shadow:
       0 0 0 1px var(--card-ring), 0 1px 3px 0 rgba(0, 0, 0, 0.2), 0 2px 8px -2px rgba(0, 0, 0, 0.3);

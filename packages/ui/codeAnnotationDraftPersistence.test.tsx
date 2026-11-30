@@ -834,3 +834,35 @@ describe('a render error, and its Reload, keep the comment waiting to be saved',
     } finally { await s.unmount(); }
   });
 });
+
+describe('notes hidden one by one', () => {
+  test.skipIf(!hasDom)('are saved with the draft and come back on the next load without a restore click', async () => {
+    const first = await mountSession(options());
+    try {
+      // Hiding a note is the only thing the reviewer did: it still saves.
+      await first.rerender(options({ hiddenNoteIds: new Set(['note-1', 'note-2']) }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toMatchObject({ hiddenNoteIds: ['note-1', 'note-2'] });
+    } finally { await first.unmount(); }
+
+    const loaded: string[][] = [];
+    const second = await mountSession(options({ onHiddenNoteIdsLoaded: (ids) => loaded.push(ids) }));
+    try {
+      expect(loaded).toEqual([['note-1', 'note-2']]);
+      // Nothing to restore: no annotations, so no recovery banner.
+      expect(second.result.current!.draftBanner).toBeNull();
+    } finally { await second.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('showing every hidden note again clears the saved draft', async () => {
+    const s = await mountSession(options());
+    try {
+      await s.rerender(options({ hiddenNoteIds: new Set(['note-1']) }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toMatchObject({ hiddenNoteIds: ['note-1'] });
+      await s.rerender(options({ hiddenNoteIds: new Set() }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toBeNull();
+    } finally { await s.unmount(); }
+  });
+});

@@ -85,6 +85,16 @@ curl -X POST http://localhost:PORT/api/external-annotations \
 
 Returns `{ "ids": ["<uuid1>", "<uuid2>"] }`.
 
+## Notes (code review)
+
+In code review, `"type": "note"` marks an annotation as a reading aid rather than a review comment, with an optional `"kind"` (`risk`, `question`, `why`, `reuse`, `used-by`, or any other string). Notes are shown in a muted style with their kind, can be hidden by the reviewer (by group, Notes and Used by, or one at a time), and are listed at the end of each guided-review chapter. A reviewer can turn a note into a comment and ask the agent to word it; the agent answers with a `"type": "comment"` carrying `"replaces": "<draft id>"`, which takes the draft's place. They are never posted to GitHub or another forge and never sent back to the agent as feedback.
+
+```bash
+curl -X POST http://localhost:PORT/api/external-annotations \
+  -H 'Content-Type: application/json' \
+  -d '{ "source": "claude-code", "type": "note", "kind": "risk", "filePath": "src/a.ts", "lineStart": 5, "lineEnd": 5, "text": "Runs before the cache is warm." }'
+```
+
 ## Try the sandbox
 
 The repo includes a test script that starts a sandbox review server and sends timed waves of annotations so you can see them arrive in real-time:

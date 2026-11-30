@@ -564,6 +564,33 @@ export const SETTINGS = {
   // another file. Cookie-only like the other review-chrome preferences: it
   // shapes how the local file list checks itself off and changes no review
   // semantics (viewed gates nothing on submit).
+  // Show agent-written notes (`type: 'note'` annotations, every kind but
+  // "used-by") in the diff, the sidebar, file-tree counts and guide chapter
+  // lists. Cookie-only review chrome: hiding notes changes what is shown,
+  // never what is posted (notes never post).
+  reviewShowNotes: {
+    defaultValue: true as boolean,
+    fromCookie: () => {
+      const value = storage.getItem('plannotator-review-show-notes');
+      return value === 'true' ? true : value === 'false' ? false : undefined;
+    },
+    toCookie: (value: boolean) =>
+      storage.setItem('plannotator-review-show-notes', String(value)),
+    serverKey: undefined, fromServer: undefined, toServer: undefined,
+  },
+
+  // The same for "Used by" notes (`kind: 'used-by'`), their own group.
+  reviewShowUsedBy: {
+    defaultValue: true as boolean,
+    fromCookie: () => {
+      const value = storage.getItem('plannotator-review-show-used-by');
+      return value === 'true' ? true : value === 'false' ? false : undefined;
+    },
+    toCookie: (value: boolean) =>
+      storage.setItem('plannotator-review-show-used-by', String(value)),
+    serverKey: undefined, fromServer: undefined, toServer: undefined,
+  },
+
   reviewAutoViewed: {
     defaultValue: true as boolean,
     fromCookie: () => {

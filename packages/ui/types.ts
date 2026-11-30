@@ -263,7 +263,18 @@ export interface DiffResult {
 }
 
 // Code Review Types
-export type CodeAnnotationType = 'comment' | 'suggestion' | 'concern';
+// 'note' is an agent-written reading aid (see `kind`): shown to the reviewer,
+// never posted to GitHub or another forge.
+export type CodeAnnotationType = 'comment' | 'suggestion' | 'concern' | 'note';
+/** Known note kinds. Any other string is allowed (shown capitalised). */
+export type KnownNoteKind = 'risk' | 'question' | 'why' | 'reuse' | 'used-by';
+/** The note a comment was made from (kept on the comment for context). */
+export interface CommentFromNote {
+  id: string;
+  kind?: string;
+  text: string;
+}
+export type NoteKind = KnownNoteKind | (string & {});
 // 'general' is a review-level comment tied to no file and no line. For 'general'
 // (and the file-less case) filePath is "" and lineStart/lineEnd are 0 — consumers
 // must branch on scope, never read those sentinels as a real path or row.
@@ -365,6 +376,19 @@ export interface CodeAnnotation {
   author?: string;
   source?: string; // External tool identifier (e.g., "eslint") — set when annotation comes from external API
   severity?: 'important' | 'nit' | 'pre_existing'; // Agent review severity (Claude)
+  kind?: NoteKind; // Only meaningful on type 'note'
+  /** Set on a comment made from a note ("Comment" on the note). */
+  fromNote?: CommentFromNote;
+  /** The reviewer's instruction to the agent for wording this comment. While
+   *  set (or while the body is empty) the comment waits for the agent's
+   *  wording and is never posted as it is. */
+  forClaude?: string;
+  /** Set by the agent on the final wording of a draft comment (that draft's
+   *  id); the UI swaps this annotation in for the draft. */
+  replaces?: string;
+  /** Display-only, never saved meaning: a note the reviewer hid one by one,
+   *  drawn as a compact marker on its line. Set by the host on the diff's copy. */
+  noteCollapsed?: boolean;
   reasoning?: string; // Validation chain — how the issue was confirmed (Claude)
   reviewProfileLabel?: string; // Custom review that produced this finding — shown as a tag
   conventionalLabel?: ConventionalLabel;
@@ -488,6 +512,14 @@ export interface DiffAnnotationMetadata {
   createdAt?: number;
   reviewProfileLabel?: string;
   source?: string;
+  /** A note's kind (`type: 'note'` only), shown as a badge. */
+  noteKind?: string;
+  /** A hidden note: drawn as a compact marker. */
+  noteCollapsed?: boolean;
+  /** A comment made from a note: that note's kind and text. */
+  fromNote?: CommentFromNote;
+  /** The comment's instruction for the agent's wording. */
+  forClaude?: string;
   /** Precomputed clipboard text (location prefix + body + reasoning) so the
    *  inline copy action matches the sidebar/banner — the inline card only has
    *  the projected metadata, not the full annotation. */

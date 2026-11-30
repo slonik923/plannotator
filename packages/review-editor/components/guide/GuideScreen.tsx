@@ -372,6 +372,12 @@ function ActiveGuide({
     state.onGuideRevealFile?.(file);
   }, [guide, reviewed, filesInDiff, state.onGuideRevealFile]);
 
+  // Each chapter's files, for the notes listed at the chapter's foot.
+  const chapterFiles = useMemo(
+    () => guide?.sections.map((section) => section.diffs.map((ref) => ref.file)),
+    [guide],
+  );
+
   const handleFixOutput = async () => {
     if (!failedJob || repairing) return;
     setRepairing(true);
@@ -476,7 +482,7 @@ function ActiveGuide({
     <div className="w-full">
       {failureStrip}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} collapseAll={collapseAll ?? undefined}>
+      <ReviewGuideHost globalComments={globalComments} collapseAll={collapseAll ?? undefined} chapterFiles={chapterFiles}>
         <GuideView
           guide={guide}
           reviewed={reviewed}

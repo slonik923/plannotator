@@ -9,7 +9,8 @@
  * Inbox may run on another host than code review, where the cookies are not
  * shared, so config.json is what carries a choice across.
  *
- * Hide whitespace and the minimap are not here: the Inbox does not show them.
+ * Hide whitespace, the minimap and code review's Notes and Used by switches are not here:
+ * the Inbox does not show them.
  * Whole file is: code review's own switch, which the Inbox's diffs obey. So
  * are the code font and size and Power Up's switch and motion, which
  * Settings → Reviews (reviewSettings/) sets as code review's Settings does.
@@ -21,7 +22,7 @@ import type { SettingValue } from '@plannotator/ui/config';
 import type { InboxDiffOptions } from './api';
 
 /** The settings the Inbox shows and saves. */
-export type InboxDiffSetting = 'diffStyle' | 'diffPowerUp' | Exclude<DiffDisplaySetting, 'diffHideWhitespace' | 'diffMinimap'> | 'diffFontFamily' | 'diffFontSize' | 'diffPowerUpMotion';
+export type InboxDiffSetting = 'diffStyle' | 'diffPowerUp' | Exclude<DiffDisplaySetting, 'diffHideWhitespace' | 'diffMinimap' | 'reviewShowNotes' | 'reviewShowUsedBy'> | 'diffFontFamily' | 'diffFontSize' | 'diffPowerUpMotion';
 type WireKey = keyof InboxDiffOptions;
 
 /** Each setting's name on the wire, and its field in config.json `diffOptions` (what the config store's sync payload carries). */

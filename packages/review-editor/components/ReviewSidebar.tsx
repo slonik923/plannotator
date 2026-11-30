@@ -6,6 +6,10 @@ import { Button } from '@plannotator/ui/components/ui/button';
 import { DecisionNoteField } from '@plannotator/ui/components/DecisionControl';
 import { useDismissablePopover } from '@plannotator/ui/hooks/useDismissablePopover';
 import { CommentMeta } from './CommentMeta';
+import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
+import { isAwaitingWording, isNoteAnnotation } from '@plannotator/ui/utils/noteAnnotations';
+import { useNoteActions } from './noteActions';
+import { CommentFromNoteMeta, NoteStatusChip } from './NoteParts';
 import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotationCard';
 import { CommentActions } from './CommentActions';
 import { commentCopyText } from '../utils/annotationDisplay';
@@ -333,6 +337,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   guideLaunchable,
   canOpenGuideJob,
 }) => {
+  const noteActions = useNoteActions();
   const totalCount = annotations.length + (editorAnnotations?.length ?? 0) + (descriptionAnnotations?.length ?? 0) + (commentAnnotations?.length ?? 0);
   const [copied, setCopied] = useState(false);
   // General-comment composer state lives HERE, not in GeneralCommentComposer:
@@ -420,19 +425,31 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
     const scope = getAnnotationScope(annotation);
     const isFileScope = scope === 'file';
     const isGeneralScope = scope === 'general';
+    const isNote = isNoteAnnotation(annotation);
     return (
       <div
         key={annotation.id}
         onClick={() => onNavigateToAnnotation(annotation.id)}
+        data-annotation-type={isNote ? 'note' : undefined}
         className={`group relative p-2.5 rounded border cursor-pointer transition-colors duration-150 ${
           isSelected
             ? 'bg-primary/5 border-primary/30'
-            : 'border-transparent hover:bg-muted/30'
+            : isNote
+              ? 'border-dashed border-border/60 bg-muted/30 hover:bg-muted/50'
+              : 'border-transparent hover:bg-muted/30'
         }`}
       >
         <CommentMeta
           leading={
-            isGeneralScope && annotation.callFlowTargets?.length ? (
+            <>
+            {isNote && <NoteKindBadge kind={annotation.kind} className="flex-none" />}
+            {isNote && noteActions?.hiddenNoteIds.has(annotation.id) && (
+              <span data-note-hidden="" className="flex-none text-[10px] text-muted-foreground" title="Hidden in the diff: click to show it">hidden</span>
+            )}
+            {isNote && noteActions?.statuses.get(annotation.id) && (
+              <NoteStatusChip status={noteActions.statuses.get(annotation.id)!} onReveal={noteActions.revealAnnotation} />
+            )}
+            {isGeneralScope && annotation.callFlowTargets?.length ? (
               <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-primary/10 text-primary">
                 flow · {annotation.callFlowTargets.length} {annotation.callFlowTargets.length === 1 ? 'step' : 'steps'}
               </span>
@@ -490,15 +507,17 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                   </span>
                 )}
               </span>
-            )
+            )}
+            </>
           }
           conventionalLabel={annotation.conventionalLabel}
           decorations={annotation.decorations}
-          reviewProfileLabel={annotation.reviewProfileLabel}
-          source={annotation.source}
-          author={annotation.author}
+          reviewProfileLabel={isNote ? undefined : annotation.reviewProfileLabel}
+          source={isNote ? undefined : annotation.source}
+          author={isNote ? undefined : annotation.author}
           createdAt={annotation.createdAt}
         />
+        <CommentFromNoteMeta fromNote={annotation.fromNote} forClaude={annotation.forClaude} waiting={isAwaitingWording(annotation)} />
         {annotation.markdownPreview && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
             {annotation.markdownPreview.originalText}
@@ -528,7 +547,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             </div>
           </div>
         ) : annotation.text && (
-          <div className="text-xs text-foreground/80 line-clamp-2 review-comment-markdown">
+          <div className={`text-xs line-clamp-2 review-comment-markdown ${isNote ? 'text-muted-foreground' : 'text-foreground/80'}`}>
             {renderInlineMarkdown(annotation.text)}
           </div>
         )}
@@ -537,7 +556,8 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             <SuggestionPreview code={annotation.suggestedCode} originalCode={annotation.originalCode} language={fileHighlightLanguage(annotation.filePath)} />
           </div>
         )}
-        {editingOutdated?.id !== annotation.id && (
+        {/* A note has no Edit or Delete: its status and Comment live on the diff. */}
+        {editingOutdated?.id !== annotation.id && !isNote && (
           <CommentActions
             onEdit={annotation.outdated && onEditAnnotationText
               ? () => setEditingOutdated({ id: annotation.id, draft: annotation.text ?? '' })

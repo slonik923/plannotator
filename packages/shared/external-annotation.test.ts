@@ -167,3 +167,43 @@ describe("external annotations never carry questionAnswer", () => {
     expect(r.fields).toEqual({ text: "edited" });
   });
 });
+
+describe("review notes — type note with a kind", () => {
+  test("a note keeps its type and any kind string", () => {
+    const [risk] = ok({ source: "claude", type: "note", kind: "risk", filePath: "src/a.ts", lineStart: 3, lineEnd: 3, text: "races" });
+    expect(risk.type).toBe("note");
+    expect(risk.kind).toBe("risk");
+    const [reuse] = ok({ source: "claude", type: "note", kind: "reuse", scope: "general", text: "see lib/x" });
+    expect(reuse.kind).toBe("reuse");
+    const [custom] = ok({ source: "claude", type: "note", kind: "perf-hotspot", scope: "file", filePath: "src/a.ts", text: "hot" });
+    expect(custom.kind).toBe("perf-hotspot");
+    const [plain] = ok({ source: "claude", type: "note", scope: "general", text: "start here" });
+    expect(plain.type).toBe("note");
+    expect(plain.kind).toBeUndefined();
+  });
+
+  test("a kind that is not a string is rejected", () => {
+    const r = transformReviewInput({ source: "claude", type: "note", kind: 3, scope: "general", text: "x" });
+    expect("error" in r && r.error).toContain("kind");
+  });
+
+  test("PATCH may turn a comment into a note with a kind, and rejects a non-string kind", () => {
+    expect(validateAnnotationPatch("review", { type: "note", kind: "why" })).toEqual({ fields: { type: "note", kind: "why" } });
+    const bad = validateAnnotationPatch("review", { kind: ["risk"] });
+    expect("error" in bad && bad.error).toContain("kind");
+  });
+});
+
+describe("replaces — the agent's wording of a waiting draft", () => {
+  test("a comment naming the draft it words is accepted", () => {
+    const [a] = ok({ source: "claude-code", type: "comment", filePath: "src/a.ts", lineStart: 3, lineEnd: 3, text: "final", replaces: "draft-1" });
+    expect(a.replaces).toBe("draft-1");
+  });
+
+  test("a replaces that is not a non-empty string is rejected", () => {
+    for (const replaces of [7, "", "  "]) {
+      const r = transformReviewInput({ source: "claude-code", scope: "general", text: "x", replaces });
+      expect("error" in r && r.error).toContain("replaces");
+    }
+  });
+});

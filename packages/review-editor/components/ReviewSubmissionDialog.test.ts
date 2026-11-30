@@ -359,3 +359,57 @@ describe('comments made in a Markdown preview', () => {
     });
   }
 });
+
+describe('agent notes never post', () => {
+  const PR_URL = 'https://github.com/acme/widgets/pull/42';
+  const meta = { number: 42, title: 'Notes', repo: 'acme/widgets' };
+  const base = { side: 'new' as const, createdAt: 1, prUrl: PR_URL };
+  const paths = new Set(['src/a.ts']);
+
+  test('notes are left out of inline comments, the body, orphans and the counts', () => {
+    const annotations: CodeAnnotation[] = [
+      { ...base, id: 'c', type: 'comment', scope: 'line', filePath: 'src/a.ts', lineStart: 3, lineEnd: 3, text: 'Rename this.' },
+      { ...base, id: 'n1', type: 'note', kind: 'risk', scope: 'line', filePath: 'src/a.ts', lineStart: 5, lineEnd: 5, text: 'Races with the cache.' },
+      { ...base, id: 'n2', type: 'note', kind: 'why', scope: 'file', filePath: 'src/a.ts', lineStart: 0, lineEnd: 0, text: 'Split for the worker.' },
+      { ...base, id: 'n3', type: 'note', scope: 'general', filePath: '', lineStart: 0, lineEnd: 0, text: 'Read chapter 2 first.' },
+      { ...base, id: 'n4', type: 'note', kind: 'used-by', scope: 'line', filePath: 'src/a.ts', lineStart: 9, lineEnd: 9, text: 'Full-stack note', diffScope: 'full-stack' },
+    ];
+    const submission = buildReviewSubmission(annotations, [], PR_URL, paths, meta, undefined, 'github');
+    expect(submission.targets).toHaveLength(1);
+    const [target] = submission.targets;
+    expect(target.fileComments.map((c) => c.body)).toEqual(['Rename this.']);
+    expect(target.fileLevelComments).toEqual([]);
+    expect(target.fileScopedBody).not.toContain('Read chapter 2 first.');
+    expect(target.annotationCount).toBe(1);
+    expect(target.fileCount).toBe(1);
+    expect(submission.orphans).toEqual([]);
+  });
+
+  test('a review with only notes has nothing to post', () => {
+    const annotations: CodeAnnotation[] = [
+      { ...base, id: 'n', type: 'note', kind: 'question', scope: 'line', filePath: 'src/a.ts', lineStart: 5, lineEnd: 5, text: 'Why not reuse X?' },
+    ];
+    expect(buildReviewSubmission(annotations, [], PR_URL, paths, meta, undefined, 'github')).toEqual({ targets: [], orphans: [] });
+  });
+});
+
+describe('comments waiting for the agent\'s wording are held back', () => {
+  const PR_URL = 'https://github.com/acme/widgets/pull/42';
+  const meta = { number: 42, title: 'Notes', repo: 'acme/widgets' };
+  const base = { side: 'new' as const, createdAt: 1, prUrl: PR_URL, type: 'comment' as const, scope: 'line' as const, filePath: 'src/a.ts' };
+  const fromNote = { id: 'n1', kind: 'risk', text: 'Races.' };
+
+  test('an empty or instructed comment from a note is listed, not posted; a worded one posts', () => {
+    const annotations: CodeAnnotation[] = [
+      { ...base, id: 'empty', lineStart: 3, lineEnd: 3, fromNote },
+      { ...base, id: 'instructed', lineStart: 4, lineEnd: 4, text: 'Draft words', fromNote, forClaude: 'Shorter' },
+      { ...base, id: 'worded', lineStart: 5, lineEnd: 5, text: 'Final words', fromNote },
+    ];
+    const submission = buildReviewSubmission(annotations, [], PR_URL, new Set(['src/a.ts']), meta, undefined, 'github');
+    expect(submission.waitingForWording?.map((a) => a.id)).toEqual(['empty', 'instructed']);
+    const [target] = submission.targets;
+    expect(target.fileComments.map((c) => c.body)).toEqual(['Final words']);
+    expect(target.fileScopedBody).not.toContain('Draft words');
+    expect(target.annotationCount).toBe(1);
+  });
+});
