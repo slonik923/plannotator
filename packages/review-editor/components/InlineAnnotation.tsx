@@ -6,11 +6,11 @@ import { CommentMeta } from './CommentMeta';
 import { CommentActions } from './CommentActions';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { isAgentGeneratedFinding } from '../utils/explainFinding';
-import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
-import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
+import { noteKindColor } from '@plannotator/ui/components/NoteKindBadge';
+import { isAwaitingWording, noteKindLabel } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
 import { TextLinkOriginProvider } from './TextLinks';
-import { CommentFromNoteMeta, HiddenNoteMarker, NoteCardActions } from './NoteParts';
+import { CommentFromNoteMeta, HiddenNoteMarker, NoteRowActions, NoteStatusChip } from './NoteParts';
 
 interface InlineAnnotationProps {
   metadata: DiffAnnotationMetadata;
@@ -46,14 +46,67 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
     return <HiddenNoteMarker id={metadata.annotationId} kind={metadata.noteKind} text={metadata.text} onShow={noteActions.showNote} />;
   }
 
+  // An agent's note: a compact row (kind in a narrow left column, the words beside it); its actions float on hover.
+  if (isNote) {
+    const status = noteActions?.statuses.get(metadata.annotationId);
+    return (
+      <TextLinkOriginProvider value={filePath ? { filePath, line: metadata.line } : null}>
+      <div
+        className={`review-comment is-note group${isSelected ? ' is-selected' : ''}`}
+        style={{ '--kc': noteKindColor(metadata.noteKind) } as React.CSSProperties}
+        data-annotation-id={metadata.annotationId}
+        data-annotation-type="note"
+        onClick={() => onSelect(metadata.annotationId)}
+      >
+        <div className="grid grid-cols-[7.5em_minmax(0,1fr)] items-baseline gap-x-2.5">
+          <div className="flex min-w-0 flex-col items-start gap-0.5">
+            <span
+              data-note-kind={metadata.noteKind?.trim() || undefined}
+              className="max-w-full truncate font-sans text-[10.5px] font-semibold uppercase leading-[1.7] tracking-[0.04em]"
+              style={{ color: noteKindColor(metadata.noteKind) }}
+            >
+              {noteKindLabel(metadata.noteKind)}
+            </span>
+            {metadata.postedAt && (
+              <span data-comment-posted="" className="flex-none rounded-full border border-border px-1.5 text-[10px] leading-snug text-muted-foreground" title="Posted to the pull request">Posted</span>
+            )}
+            {status && <NoteStatusChip status={status} onReveal={noteActions?.revealAnnotation} />}
+          </div>
+          <div className="min-w-0">
+            {metadata.text && (
+              <ClampedCommentBody className="review-comment-body">
+                {/* A float the size of the hover actions: the first line wraps around it, so they never cover text and add no height. */}
+                <span aria-hidden="true" className="float-right h-[1.2em] w-[7.5rem]" />
+                {renderInlineMarkdown(metadata.text)}
+              </ClampedCommentBody>
+            )}
+            {metadata.reasoning && (
+              <div className="review-comment-reasoning mt-1 text-xs leading-relaxed text-muted-foreground/60">{metadata.reasoning}</div>
+            )}
+            {metadata.suggestedCode && (
+              <div className="mt-2">
+                <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
+              </div>
+            )}
+          </div>
+        </div>
+        <NoteRowActions
+          onComment={() => onEdit(metadata.annotationId)}
+          onHide={noteActions ? () => noteActions.hideNote(metadata.annotationId) : undefined}
+          selected={isSelected}
+        />
+      </div>
+      </TextLinkOriginProvider>
+    );
+  }
+
   const waiting = isAwaitingWording({ type: metadata.type, fromNote: metadata.fromNote, text: metadata.text, forClaude: metadata.forClaude });
 
   return (
     <TextLinkOriginProvider value={filePath ? { filePath, line: metadata.line } : null}>
     <div
-      className={`review-comment group${isNote ? ' is-note' : ''}${isSelected ? ' is-selected' : ''}`}
+      className={`review-comment group${isSelected ? ' is-selected' : ''}`}
       data-annotation-id={metadata.annotationId}
-      data-annotation-type={isNote ? 'note' : undefined}
       onClick={() => onSelect(metadata.annotationId)}
     >
       <div className="flex items-start gap-1">
@@ -61,7 +114,6 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
       <CommentMeta
         leading={
           <>
-            {isNote && <NoteKindBadge kind={metadata.noteKind} className="flex-none" />}
             {metadata.postedAt && (
               <span data-comment-posted="" className="flex-none rounded-full border border-border px-1.5 text-[10px] text-muted-foreground" title="Posted to the pull request">Posted</span>
             )}
@@ -72,20 +124,12 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
         }
         conventionalLabel={metadata.conventionalLabel}
         decorations={metadata.decorations}
-        reviewProfileLabel={isNote ? undefined : metadata.reviewProfileLabel}
-        // A note's kind badge says enough: its source and author stay in the data, unshown.
-        source={isNote ? undefined : metadata.source}
-        author={isNote ? undefined : metadata.author}
+        reviewProfileLabel={metadata.reviewProfileLabel}
+        source={metadata.source}
+        author={metadata.author}
         createdAt={metadata.createdAt}
       />
       </div>
-      {isNote && (
-        <NoteCardActions
-          status={noteActions?.statuses.get(metadata.annotationId)}
-          onRevealComment={noteActions?.revealAnnotation}
-          onHide={noteActions ? () => noteActions.hideNote(metadata.annotationId) : undefined}
-        />
-      )}
       </div>
       <CommentFromNoteMeta fromNote={metadata.fromNote} forClaude={metadata.forClaude} waiting={waiting} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(metadata.annotationId) : undefined} />
       {metadata.text && (
@@ -101,8 +145,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
           <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
         </div>
       )}
-      {isNote && <CommentActions onComment={() => onEdit(metadata.annotationId)} selected={isSelected} />}
-      {!isNote && <CommentActions
+      <CommentActions
         onEdit={() => onEdit(metadata.annotationId)}
         onExplain={isAgentGeneratedFinding(metadata, agentFindingSources) && onExplain
           ? () => onExplain(metadata.annotationId)
@@ -111,7 +154,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
         copyText={metadata.copyText}
         onDelete={() => onDelete(metadata.annotationId)}
         selected={isSelected}
-      />}
+      />
     </div>
     </TextLinkOriginProvider>
   );

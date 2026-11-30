@@ -1,8 +1,8 @@
 import React from 'react';
 import type { CodeAnnotation } from '@plannotator/ui/types';
 import { configStore, useConfigValue } from '@plannotator/ui/config';
-import { NoteKindBadge, NoteKindDot } from '@plannotator/ui/components/NoteKindBadge';
-import { isNoteAnnotation, KNOWN_NOTE_KINDS, noteGroup, type NoteGroup, type NoteStatus } from '@plannotator/ui/utils/noteAnnotations';
+import { noteKindColor } from '@plannotator/ui/components/NoteKindBadge';
+import { isNoteAnnotation, KNOWN_NOTE_KINDS, noteGroup, noteKindLabel, type NoteGroup, type NoteStatus } from '@plannotator/ui/utils/noteAnnotations';
 import { NoteStatusChip } from '../NoteParts';
 import { TextLinkOriginProvider } from '../TextLinks';
 import { renderInlineMarkdown } from '@plannotator/guide-viewer/renderInlineMarkdown';
@@ -65,6 +65,52 @@ function firstLine(text: string | undefined): string {
   return (text ?? '').trim().split('\n', 1)[0] ?? '';
 }
 
+export type UsedByVerdict = 'code' | 'later' | 'tests' | 'self' | 'none';
+
+const USED_BY_VERDICTS: { verdict: UsedByVerdict; label: string; dot: string }[] = [
+  { verdict: 'code', label: 'used by code here', dot: 'bg-success' },
+  { verdict: 'later', label: 'used by code in a later PR', dot: 'bg-primary' },
+  { verdict: 'tests', label: 'only used by tests', dot: 'bg-warning' },
+  { verdict: 'self', label: 'only in its own file', dot: 'bg-warning' },
+  { verdict: 'none', label: 'not used', dot: 'bg-destructive' },
+];
+
+/**
+ * Which verdict a "used by" note states, read from its words ("... this PR: A.tsx; tests B.test.tsx", "later PR",
+ * "own file", "no callers"). Undefined when the words say none of them: the note then counts under no verdict.
+ */
+export function usedByVerdict(text: string | undefined): UsedByVerdict | undefined {
+  const t = (text ?? '').toLowerCase();
+  if (/\b(no callers|unused|not used|nothing (uses|calls)|no users)\b/.test(t)) return 'none';
+  if (/\blater pr\b/.test(t)) return 'later';
+  if (/\b(own file|same file|only in (its|this) file)\b/.test(t)) return 'self';
+  const thisPr = /this pr:\s*([^;·]*)/.exec(t);
+  if (thisPr && thisPr[1].trim() && !/^tests?\b/.test(thisPr[1].trim())) return 'code';
+  if (/\btests?\b/.test(t)) return 'tests';
+  return thisPr ? 'code' : undefined;
+}
+
+/** "5 used by code here", one line per verdict that occurs: the artifact's used-by summary. */
+const UsedBySummary: React.FC<{ notes: readonly CodeAnnotation[] }> = ({ notes }) => {
+  const counts = new Map<UsedByVerdict, number>();
+  for (const note of notes) {
+    const verdict = usedByVerdict(note.text);
+    if (verdict) counts.set(verdict, (counts.get(verdict) ?? 0) + 1);
+  }
+  const rows = USED_BY_VERDICTS.filter((v) => counts.has(v.verdict));
+  if (rows.length === 0) return null;
+  return (
+    <div data-guide-uses-sum="" className="grid gap-0.5 px-1.5 font-sans text-[13px] text-foreground">
+      {rows.map((v) => (
+        <span key={v.verdict} data-guide-uses-verdict={v.verdict} className="flex items-center gap-2">
+          <span aria-hidden="true" className={`inline-block h-2 w-2 flex-none rounded-full ${v.dot}`} />
+          <span><span className="tabular-nums">{counts.get(v.verdict)}</span> {v.label}</span>
+        </span>
+      ))}
+    </div>
+  );
+};
+
 const SECTIONS: { group: NoteGroup; title: string; noun: string; setting: 'reviewShowNotes' | 'reviewShowUsedBy' }[] = [
   { group: 'notes', title: 'Notes in this chapter', noun: 'notes', setting: 'reviewShowNotes' },
   { group: 'used-by', title: 'Used by', noun: 'used by', setting: 'reviewShowUsedBy' },
@@ -82,14 +128,15 @@ const NoteItem: React.FC<{ note: CodeAnnotation; hidden: boolean; onReveal: (id:
         e.preventDefault();
         onReveal(note.id);
       }}
-      className={`flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-muted/50 ${hidden ? 'opacity-60' : ''}`}
+      className={`grid w-full min-w-0 cursor-pointer grid-cols-[6.5em_minmax(0,1fr)] items-baseline gap-2 rounded-md px-1.5 py-[5px] text-left hover:bg-accent/60 ${hidden ? 'opacity-60' : ''}`}
       data-guide-chapter-note={note.id}
-      title={hidden ? 'Hidden in the diff: click to show it' : undefined}
+      title={hidden ? 'Hidden in the diff: click to show it' : noteLocation(note)}
     >
-      <NoteKindDot kind={note.kind} className="self-center" />
-      <span className="flex-shrink-0 font-mono text-[11px] text-muted-foreground">{noteLocation(note)}</span>
+      <span data-guide-note-kind="" className="truncate font-sans text-[10.5px] font-semibold uppercase leading-[1.7] tracking-[0.04em]" style={{ color: noteKindColor(note.kind) }}>
+        {noteKindLabel(note.kind)}
+      </span>
       <TextLinkOriginProvider value={{ filePath: note.filePath, ...(note.lineStart > 0 ? { line: note.lineStart } : {}) }}>
-        <span className="min-w-0 truncate text-foreground/80">{renderInlineMarkdown(firstLine(note.text))}</span>
+        <span data-guide-note-snippet="" className="min-w-0 truncate font-sans text-[13.5px] leading-[1.45] text-foreground">{renderInlineMarkdown(firstLine(note.text))}</span>
       </TextLinkOriginProvider>
     </div>
     {status && <NoteStatusChip status={status} onReveal={onReveal} />}
@@ -122,7 +169,7 @@ export const GuideChapterNotes: React.FC<{
   );
   if (sections.length === 0) return null;
   return (
-    <div data-guide-chapter-notes="" className="flex flex-col gap-3 border-t border-border/50 pt-3">
+    <div data-guide-chapter-notes="" className="flex flex-col gap-3 border-t border-border/50 pt-3 font-sans">
       {sections.map((section) => {
         const isShown = shown[section.setting];
         const count = section.groups.reduce((n, g) => n + g.notes.length, 0);
@@ -142,21 +189,14 @@ export const GuideChapterNotes: React.FC<{
                 {isShown ? `Hide ${section.noun}` : `Show ${section.noun}`}
               </button>
             </div>
-            {isShown && section.groups.map((group) => (
-              <div key={group.kind} className="flex flex-col gap-1" data-guide-chapter-notes-kind={group.kind || 'note'}>
-                {section.group === 'notes' && (
-                  <div className="flex items-center gap-1.5">
-                    <NoteKindBadge kind={group.kind} />
-                    <span className="text-[11px] tabular-nums text-muted-foreground">{group.notes.length}</span>
-                  </div>
-                )}
-                <ul className="flex flex-col">
-                  {group.notes.map((note) => (
-                    <NoteItem key={note.id} note={note} hidden={!!hiddenNoteIds?.has(note.id)} onReveal={onReveal} status={statuses?.get(note.id)} />
-                  ))}
-                </ul>
-              </div>
-            ))}
+            {isShown && section.group === 'used-by' && <UsedBySummary notes={section.groups.flatMap((g) => g.notes)} />}
+            {isShown && (
+              <ul className="flex flex-col" data-guide-chapter-notes-list={section.group}>
+                {section.groups.flatMap((g) => g.notes).map((note) => (
+                  <NoteItem key={note.id} note={note} hidden={!!hiddenNoteIds?.has(note.id)} onReveal={onReveal} status={statuses?.get(note.id)} />
+                ))}
+              </ul>
+            )}
           </section>
         );
       })}

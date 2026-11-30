@@ -214,9 +214,9 @@ describe('GuideView section count', () => {
     await renderView(guide, { state: makeState({ files: [makeFile('a.ts'), makeFile('b.ts'), makeFile('c.ts')] }) });
     const text = host!.textContent ?? '';
     expect(text).toContain('2 sections');
-    expect(text).toContain('01 / 02');
-    expect(text).toContain('02 / 02');
-    expect(text).not.toContain('/ 03');
+    expect(text).toContain('1/2');
+    expect(text).toContain('2/2');
+    expect(text).not.toContain('/3');
   });
 });
 
@@ -1124,6 +1124,16 @@ describe('GuideView chapters that point at hunks (ranges)', () => {
       expect(patch).not.toContain('@@ -1,2 +1,2 @@');
       expect(patch).not.toContain('@@ -40,2');
     }
+  });
+
+  test.skipIf(!hasDom)('each chapter counts the lines of its own hunks, open or folded', async () => {
+    await renderView(twoChapters(), { state: makeState({ files: [bigFile()] }) });
+    const counts = () => [...host!.querySelectorAll('[data-guide-chapter-changes]')].map((el) => el.textContent);
+    // big.ts changes 3 lines each way; each chapter holds one hunk of it.
+    expect(counts()).toEqual(['+1−1', '+1−1']);
+    const guide = twoChapters();
+    await renderView({ ...guide, reviewed: [true, false] }, { state: makeState({ files: [bigFile()] }) });
+    expect(counts()).toEqual(['+1−1', '+1−1']);
   });
 
   test.skipIf(!hasDom)('one file shows in two chapters: two shells with their own keys, each with its own hunks', async () => {

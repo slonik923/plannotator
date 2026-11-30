@@ -11,7 +11,7 @@ import { useGuideHost } from './host';
 import { cardKeyOf, type GuideCardFile, type GuideRevealLine } from './cards';
 import { middleTruncateDirectory } from './middleTruncate';
 import { GuideFileCard } from './GuideFileCard';
-import { GuideAttentionCard, GuideAttentionChip } from './GuideAttention';
+import { GuideAttentionCard, GuideAttentionChip, GuideStepBadge } from './GuideAttention';
 import { GuideTextOriginContext } from './renderInlineMarkdown';
 
 function Checkbox({ checked }: { checked: boolean }) {
@@ -45,7 +45,7 @@ function ChipDirectory({ directory }: { directory: string }) {
       if (!width) return setChars(null);
       const size = parseFloat(getComputedStyle(el).fontSize) || 10;
       // One character of margin: the advance is an estimate, and the clip below is the last resort.
-      setChars(Math.max(0, Math.floor(width / (size * 0.6)) - 1));
+      setChars(Math.max(0, Math.floor(width / (size * 0.54)) - 1));
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
@@ -54,8 +54,19 @@ function ChipDirectory({ directory }: { directory: string }) {
     return () => observer.disconnect();
   }, []);
   return (
-    <span ref={ref} data-guide-chip-dir="" className="min-w-0 flex-1 overflow-hidden whitespace-nowrap font-mono text-[10px] text-muted-foreground/60">
+    <span ref={ref} data-guide-chip-dir="" className="min-w-0 flex-1 overflow-hidden whitespace-nowrap font-sans text-[11px] text-muted-foreground">
       {chars === null ? directory : middleTruncateDirectory(directory, chars)}
+    </span>
+  );
+}
+
+/** A chapter's added and removed lines, "+137 −5": the lines of its own hunks. Nothing when it changes no line. */
+function ChapterChanges({ additions, deletions, className = '' }: { additions: number; deletions: number; className?: string }) {
+  if (additions === 0 && deletions === 0) return null;
+  return (
+    <span data-guide-chapter-changes="" className={`flex-shrink-0 font-mono text-[11px] tabular-nums ${className}`} title={`${additions} added, ${deletions} removed in this chapter`}>
+      <span className="text-emerald-600 dark:text-emerald-400">+{additions}</span>
+      <span className="ml-1 text-red-600/80 dark:text-red-400/80">−{deletions}</span>
     </span>
   );
 }
@@ -108,7 +119,7 @@ function FileChip({
     >
       {/* The name keeps its whole text: the directory gives way first (cut in its middle), then the name only when it
           alone is wider than the row. The ranges sit after the directory, short. */}
-      <span data-guide-chip-name="" className="min-w-0 max-w-full shrink-0 truncate font-mono text-[11px] font-medium text-foreground">{name}</span>
+      <span data-guide-chip-name="" className="min-w-0 max-w-full shrink-0 truncate font-sans text-[13px] font-medium text-foreground">{name}</span>
       {dir ? <ChipDirectory directory={dir} /> : <span className="flex-1" />}
       {rangesLabel && <span data-guide-chip-ranges="" className="flex-shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground">{rangesShort ?? rangesLabel}</span>}
       {!file ? (
@@ -358,7 +369,9 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   const [collapsedOverride, setCollapsedOverride] = useState<boolean | null>(null);
   const host = useGuideHost();
   const cardRef = useRef<HTMLDivElement>(null);
-  const position = numbered ? `${String(index + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}` : null;
+  const position = numbered;
+  // The chapter being read: the focused file is one of its files.
+  const current = focusedFile !== null && section.diffs.some((ref) => ref.file === focusedFile);
   const isCollapsed = showReviewed ? collapsedOverride ?? reviewed : collapsedOverride === true;
   // A chapter's diagram (format version 5), drawn by the host at the top of the chapter's code pane; a host that
   // cannot draw it leaves the chapter exactly as it is without one.
@@ -367,6 +380,11 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   const filesByPath = useMemo(() => new Map(host.files.map((file) => [file.path, file])), [host.files]);
   // A file a chapter holds in parts has one card, one chip and one summary per part: they go by path plus ranges.
   const filesByKey = useMemo(() => new Map(files.map((file) => [cardKeyOf(file), file])), [files]);
+  // The chapter's own lines: each file cut to the chapter's ranges, so a file split across chapters counts once each.
+  const chapterChanges = useMemo(
+    () => files.reduce((sum, file) => ({ additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions }), { additions: 0, deletions: 0 }),
+    [files],
+  );
   const summaryByKey = useMemo(() => {
     const summaries = new Map<string, string>();
     for (const ref of section.diffs) {
@@ -447,11 +465,12 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
         >
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/70">{section.title}</span>
           {section.attention && <GuideAttentionChip level={section.attention.level} />}
+          <ChapterChanges {...chapterChanges} />
           <span className="flex-shrink-0 text-[11px] text-muted-foreground/60">
             {section.diffs.length} diff{section.diffs.length !== 1 ? 's' : ''}
             {reviewed ? ' · reviewed' : ''}
           </span>
-          {position && <span className="flex-shrink-0 font-mono text-[10px] text-muted-foreground/40">{position}</span>}
+          {numbered && <GuideStepBadge number={index + 1} total={total} level={section.attention?.level} reviewed={reviewed} />}
           <ChevronDown className="flex-shrink-0 -rotate-90 text-muted-foreground/40 transition-transform group-hover:text-muted-foreground" size={13} />
         </button>
       </div>,
@@ -487,7 +506,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
             {(position || showReviewed) && (
             <div className="mt-2 flex items-center gap-3 md:flex-none">
-              {position && <span className="font-mono text-[11px] text-muted-foreground/60">{position}</span>}
+              {position && <GuideStepBadge number={index + 1} total={total} level={section.attention?.level} reviewed={reviewed} current={current} />}
               {showReviewed && (
                 <button
                   type="button"
@@ -499,11 +518,12 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
                   Reviewed
                 </button>
               )}
+              <ChapterChanges {...chapterChanges} className="ml-auto" />
             </div>
             )}
 
             {section.overview && (
-              <div className="mt-3.5 space-y-2.5 md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
+              <div className="mt-3.5 max-w-[62ch] space-y-2.5 font-sans md:flex-none">{renderMarkdownProse(section.overview, { tone: 'muted', renderLink })}</div>
             )}
 
             {section.diffs.length > 0 && (

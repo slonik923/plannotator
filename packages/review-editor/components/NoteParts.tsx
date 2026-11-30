@@ -101,3 +101,36 @@ export const NoteCardActions: React.FC<{
     </div>
   );
 };
+
+/**
+ * A note's actions, floating over its top right: Comment and × to hide it. They show on hover, on focus inside the
+ * card, when the card is selected and on a device with no hover, and take no room when not shown (the card carries
+ * Tailwind's `group`).
+ */
+export const NoteRowActions: React.FC<{ onComment: () => void; onHide?: () => void; selected?: boolean }> = ({ onComment, onHide, selected = false }) => (
+  <div
+    data-note-actions=""
+    className={`absolute right-1.5 top-1 flex items-center gap-0.5 rounded bg-muted px-0.5 shadow-sm transition-opacity ${
+      selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+    }`}
+    onClick={(e) => e.stopPropagation()}
+  >
+    <button
+      type="button"
+      data-note-comment=""
+      onClick={(e) => { e.stopPropagation(); onComment(); }}
+      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+      title="Comment"
+    >
+      <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h8M8 14h5m-9 6l2.5-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v11.5" />
+      </svg>
+      Comment
+    </button>
+    {onHide && (
+      <button type="button" data-note-hide="" aria-label="Hide this note" title="Hide this note" onClick={onHide} className="rounded px-1.5 py-0.5 text-sm leading-none text-muted-foreground hover:bg-background hover:text-foreground">
+        ×
+      </button>
+    )}
+  </div>
+);
