@@ -10,7 +10,7 @@
  */
 
 import { parseDiffToFiles } from "./diff-files";
-import type { CodeGuideOutput, GuideDiffRef, GuideOverview, GuideOverviewDiagram, GuideOverviewDiagramKind, GuideSection } from "./guide";
+import { GUIDE_ATTENTION_LEVELS, type CodeGuideOutput, type GuideAttentionLevel, type GuideDiffRef, type GuideOverview, type GuideOverviewDiagram, type GuideOverviewDiagramKind, type GuideSection, type GuideSectionAttention } from "./guide";
 import { readGuideDiffNotes, type GuideDiffNote } from "./guide-notes";
 
 /** Discriminator for a portable guided-review snapshot. */
@@ -58,6 +58,15 @@ export const GUIDE_SNAPSHOT_NOTES_VERSION = 4 as const;
  */
 export const GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION = 5 as const;
 
+/**
+ * Format version 6 adds how closely to read a chapter:
+ * `guide.sections[].attention` (`{ level: "high" | "normal" | "skim", reason? }`).
+ * A snapshot carries version 6 exactly when some chapter has one, so a
+ * version-5 reader (strict) never meets it; everything version 5 allows is
+ * allowed with it.
+ */
+export const GUIDE_SNAPSHOT_ATTENTION_VERSION = 6 as const;
+
 /** Every snapshot version the current parser reads. */
 export const GUIDE_SNAPSHOT_VERSIONS = [
   GUIDE_SNAPSHOT_VERSION,
@@ -65,6 +74,7 @@ export const GUIDE_SNAPSHOT_VERSIONS = [
   GUIDE_SNAPSHOT_DRAWN_VERSION,
   GUIDE_SNAPSHOT_NOTES_VERSION,
   GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION,
+  GUIDE_SNAPSHOT_ATTENTION_VERSION,
 ] as const;
 
 /** The drawn-picture keys of an overview diagram (format version 3). */
@@ -166,14 +176,27 @@ export type GuideSnapshotV3 = GuideSnapshot & { readonly version: typeof GUIDE_S
 export type GuideSnapshotV4 = GuideSnapshot & { readonly version: typeof GUIDE_SNAPSHOT_NOTES_VERSION };
 /** A version-5 snapshot: some chapter carries a diagram. */
 export type GuideSnapshotV5 = GuideSnapshot & { readonly version: typeof GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION };
+/** A version-6 snapshot: some chapter says how closely to read it. */
+export type GuideSnapshotV6 = GuideSnapshot & { readonly version: typeof GUIDE_SNAPSHOT_ATTENTION_VERSION };
 
 /** Whether a version keeps notes on lines (4 and up). */
 function versionHasNotes(version: GuideSnapshotVersion): boolean {
-  return version === GUIDE_SNAPSHOT_NOTES_VERSION || version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
+  return version >= GUIDE_SNAPSHOT_NOTES_VERSION;
 }
 
-/** The version a guide is written as: 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
+/** Whether a version keeps a chapter's diagram (5 and up). */
+function versionHasChapterDiagram(version: GuideSnapshotVersion): boolean {
+  return version >= GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
+}
+
+/** Whether a version keeps a chapter's attention (6 and up). */
+function versionHasAttention(version: GuideSnapshotVersion): boolean {
+  return version >= GUIDE_SNAPSHOT_ATTENTION_VERSION;
+}
+
+/** The version a guide is written as: 6 with a chapter's attention, else 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
 export function guideSnapshotVersionFor(guide: Pick<CodeGuideOutput, "overview" | "sections">): GuideSnapshotVersion {
+  if (guide.sections.some((section) => section.attention !== undefined)) return GUIDE_SNAPSHOT_ATTENTION_VERSION;
   if (guide.sections.some((section) => section.diagram !== undefined)) return GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
   if (guide.sections.some((section) => section.diffs.some((ref) => (ref.notes?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_NOTES_VERSION;
   if (!guide.overview) return GUIDE_SNAPSHOT_VERSION;
@@ -257,10 +280,18 @@ export function buildGuideSnapshot(input: BuildGuideSnapshotInput): GuideSnapsho
  */
 function snapshotSections(sections: GuideSection[], version: GuideSnapshotVersion): GuideSection[] {
   const kept = versionHasNotes(version) ? sections : withoutNotes(sections);
-  if (!kept.some((section) => "diagram" in section)) return kept;
-  return kept.map(({ diagram, ...section }) =>
-    version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION && diagram ? { ...section, diagram: copyDiagram(diagram) } : section,
-  );
+  if (!kept.some((section) => "diagram" in section || "attention" in section)) return kept;
+  return kept.map(({ diagram, attention, ...section }) => ({
+    ...section,
+    ...(versionHasChapterDiagram(version) && diagram ? { diagram: copyDiagram(diagram) } : {}),
+    ...(versionHasAttention(version) && attention ? { attention: copyAttention(attention) } : {}),
+  }));
+}
+
+/** Only `{ level, reason? }` travels: stray producer fields never reach a snapshot. */
+function copyAttention(attention: GuideSectionAttention): GuideSectionAttention {
+  const reason = attention.reason?.trim();
+  return { level: attention.level, ...(reason ? { reason } : {}) };
 }
 
 /** Below version 4 a diff reference carries no `notes` key, not even an empty list (an older reader refuses it). */
@@ -390,8 +421,12 @@ function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersio
 function parseSection(input: unknown, path: string, version: GuideSnapshotVersion): Parsed<GuideSection> {
   const object = asRecord(input, path);
   if (isFail(object)) return object;
-  // A chapter's diagram exists only in version 5: an older document stays as strict as every reader of its version.
-  const s = strict(object.value, version === GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION ? ["title", "overview", "diffs", "diagram"] : ["title", "overview", "diffs"], path);
+  // A chapter's diagram exists from version 5, its attention from version 6: an older document stays as strict as
+  // every reader of its version.
+  const keys = ["title", "overview", "diffs"];
+  if (versionHasChapterDiagram(version)) keys.push("diagram");
+  if (versionHasAttention(version)) keys.push("attention");
+  const s = strict(object.value, keys, path);
   if (isFail(s)) return s;
   const title = str(s.value.title, `${path}.title`, { nonEmpty: true });
   if (isFail(title)) return title;
@@ -403,6 +438,12 @@ function parseSection(input: unknown, path: string, version: GuideSnapshotVersio
     if (isFail(parsed)) return parsed;
     diagram = parsed.value;
   }
+  let attention: GuideSectionAttention | undefined;
+  if (s.value.attention !== undefined) {
+    const parsed = parseAttention(s.value.attention, `${path}.attention`);
+    if (isFail(parsed)) return parsed;
+    attention = parsed.value;
+  }
   if (!Array.isArray(s.value.diffs)) return fail(`${path}.diffs`, "Expected an array");
   const diffs: GuideDiffRef[] = [];
   for (let i = 0; i < s.value.diffs.length; i++) {
@@ -410,7 +451,23 @@ function parseSection(input: unknown, path: string, version: GuideSnapshotVersio
     if (isFail(ref)) return ref;
     diffs.push(ref.value);
   }
-  return { ok: true, value: { title: title.value, overview: overview.value, diffs, ...(diagram !== undefined && { diagram }) } };
+  return { ok: true, value: { title: title.value, overview: overview.value, diffs, ...(diagram !== undefined && { diagram }), ...(attention !== undefined && { attention }) } };
+}
+
+/** A chapter's attention (format version 6): `{ level: "high" | "normal" | "skim", reason? }`, nothing else. */
+function parseAttention(input: unknown, path: string): Parsed<GuideSectionAttention> {
+  const object = asRecord(input, path);
+  if (isFail(object)) return object;
+  const s = strict(object.value, ["level", "reason"], path);
+  if (isFail(s)) return s;
+  const level = s.value.level;
+  if (typeof level !== "string" || !(GUIDE_ATTENTION_LEVELS as readonly string[]).includes(level)) {
+    return fail(`${path}.level`, `Expected one of: ${GUIDE_ATTENTION_LEVELS.join(", ")}`);
+  }
+  if (s.value.reason === undefined) return { ok: true, value: { level: level as GuideAttentionLevel } };
+  const reason = str(s.value.reason, `${path}.reason`);
+  if (isFail(reason)) return reason;
+  return { ok: true, value: { level: level as GuideAttentionLevel, reason: reason.value } };
 }
 
 function parseOverview(input: unknown, path: string, version: GuideSnapshotVersion): Parsed<GuideOverview> {

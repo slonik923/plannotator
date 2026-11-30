@@ -9,6 +9,7 @@ import type { GuideLinkRenderer } from './renderInlineMarkdown';
 import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget } from './host';
 import { GuideProse } from './GuideProse';
 import { GuideFileCard } from './GuideFileCard';
+import { GuideAttentionCard, GuideAttentionChip } from './GuideAttention';
 
 function Checkbox({ checked }: { checked: boolean }) {
   return (
@@ -390,6 +391,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
           title="Expand"
         >
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/70">{section.title}</span>
+          {section.attention && <GuideAttentionChip level={section.attention.level} />}
           <span className="flex-shrink-0 text-[11px] text-muted-foreground/60">
             {section.diffs.length} diff{section.diffs.length !== 1 ? 's' : ''}
             {reviewed ? ' · reviewed' : ''}
@@ -422,6 +424,11 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
                 <ChevronDown className="rotate-180" size={13} />
               </button>
             </div>
+            {section.attention && (
+              <div className="mt-2 md:flex-none">
+                <GuideAttentionCard attention={section.attention} />
+              </div>
+            )}
             {(position || showReviewed) && (
             <div className="mt-2 flex items-center gap-3 md:flex-none">
               {position && <span className="font-mono text-[11px] text-muted-foreground/60">{position}</span>}

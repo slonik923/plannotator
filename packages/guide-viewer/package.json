@@ -12,6 +12,7 @@
     "./host": "./host.tsx",
     "./GuideView": "./GuideView.tsx",
     "./GuideSectionCard": "./GuideSectionCard.tsx",
+    "./GuideAttention": "./GuideAttention.tsx",
     "./GuideOverview": "./GuideOverview.tsx",
     "./GuideGlobalComments": "./GuideGlobalComments.tsx",
     "./GuideFileCard": "./GuideFileCard.tsx",

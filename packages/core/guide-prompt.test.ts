@@ -1,5 +1,5 @@
-import { describe, it, expect } from "bun:test";
-import { GUIDE_NO_SECTIONS_ERROR, validateGuideOutput } from "./guide-prompt";
+import { describe, it, expect, test } from "bun:test";
+import { GUIDE_NO_SECTIONS_ERROR, sanitizeGuideSection, validateGuideOutput } from "./guide-prompt";
 
 // Moved from packages/server/guide/guide-review.test.ts with the validator
 // itself. Pins the behaviors the PR-993 review rounds fixed: the validator is
@@ -131,5 +131,18 @@ describe("validateGuideOutput", () => {
     if ("error" in result) throw new Error(result.error);
     expect(result.guide.title).toBe("Guided review");
     expect(result.guide.intent).toBe("");
+  });
+});
+
+describe("a model's chapter attention", () => {
+  test("is kept when its level is known, and dropped (never the chapter) otherwise", () => {
+    const section = { title: "T", overview: "O", diffs: [{ file: "a.ts", summary: "s" }] };
+    expect(sanitizeGuideSection({ ...section, attention: { level: "skim", reason: " Mechanical rename. " } })?.attention).toEqual({ level: "skim", reason: "Mechanical rename." });
+    expect(sanitizeGuideSection({ ...section, attention: { level: "high", reason: "" } })?.attention).toEqual({ level: "high" });
+    for (const attention of [null, { level: "urgent" }, "high", { reason: "x" }]) {
+      const kept = sanitizeGuideSection({ ...section, attention });
+      expect(kept?.title).toBe("T");
+      expect(kept && "attention" in kept).toBe(false);
+    }
   });
 });
