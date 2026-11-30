@@ -215,6 +215,12 @@ export type PRMetadata = GithubPRMetadata | GitlabMRMetadata | BitbucketPRMetada
 
 // --- PR Context Types (platform-agnostic) ---
 
+/** One kind of reaction on a comment and how many gave it (GitHub's `THUMBS_UP`, `HEART`, …). Read only. */
+export interface PRReaction {
+  content: string;
+  count: number;
+}
+
 export interface PRComment {
   id: string;
   author: string;
@@ -225,6 +231,8 @@ export interface PRComment {
   body: string;
   createdAt: string;
   url: string;
+  /** Reactions with at least one giver (GitHub). */
+  reactions?: PRReaction[];
 }
 
 export interface PRReview {
@@ -265,6 +273,8 @@ export interface PRThreadComment {
   createdAt: string;
   url: string;
   diffHunk?: string;
+  /** Reactions with at least one giver (GitHub). */
+  reactions?: PRReaction[];
   /** The forge hides it (GitHub's minimized comment). */
   isMinimized?: boolean;
   /** Why, in the forge's words ("OFF_TOPIC", "outdated"), when it is hidden and says. */

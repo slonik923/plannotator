@@ -45,6 +45,7 @@ review. Every word a person reads here is in
   decides and deletes nothing. A probe that throws is "here". The platform
   path's status post (`platform: true`) is never refused: the review went to
   GitHub, GitLab, Bitbucket or Forgejo. Without the probe nothing changes.
+- **Reactions (read only).** GitHub's reactions come with the PR context: `reactionGroups { content reactors { totalCount } }` on every review-thread comment in the context GraphQL query, and `reactionGroups` from `gh pr view --json comments` on conversation comments (`reactionsOf`, `PRReaction` on `PRComment` / `PRThreadComment`). The PR comments tab shows them as small emoji counts under a comment (`components/Reactions.tsx`); nothing adds a reaction yet.
 - **How each launch path knows (`apps/hook/server/review-agent-watch.ts`).**
   Each watch has `presence()` (Send, asked live) and `ended()` (the 10 s
   timer). Neither is latched for a mod launch, whose agent comes back with a

@@ -4,7 +4,7 @@
  * All functions use the `gh` CLI via the PRRuntime abstraction.
  */
 
-import type { PRRuntime, PRMetadata, PRContext, PRRequestedReviewer, PRReviewThread, PRThreadComment, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, CommandResult, PRStackTree, PRStackNode, PRListItem } from "./pr-types";
+import type { PRRuntime, PRMetadata, PRContext, PRRequestedReviewer, PRReviewThread, PRThreadComment, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, CommandResult, PRStackTree, PRStackNode, PRListItem, PRReaction } from "./pr-types";
 import { decodeBase64Bytes, encodeApiFilePath, isNotFoundCommandFailure, type PRFileBytesResult, type PRTreeResult } from "./pr-types";
 import { parsePaginatedArray } from "./cli-pagination";
 import { listGhAccounts } from "./pr-github-account";
@@ -303,6 +303,18 @@ const GH_CONTEXT_FIELDS = [
   "statusCheckRollup", "closingIssuesReferences",
 ].join(",");
 
+/**
+ * A comment's reactions with at least one giver, from GitHub's reaction groups: GraphQL's `reactors { totalCount }`
+ * (or the older `users { totalCount }` that `gh pr view --json comments` prints).
+ */
+export function reactionsOf(groups: unknown): PRReaction[] {
+  if (!Array.isArray(groups)) return [];
+  return groups.flatMap((g: any) => {
+    const count = typeof g?.reactors?.totalCount === "number" ? g.reactors.totalCount : typeof g?.users?.totalCount === "number" ? g.users.totalCount : 0;
+    return typeof g?.content === "string" && count > 0 ? [{ content: g.content, count }] : [];
+  });
+}
+
 function parseGhPRContext(raw: Record<string, unknown>): PRContext {
   const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   const str = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -322,13 +334,17 @@ function parseGhPRContext(raw: Record<string, unknown>): PRContext {
     reviewDecision: str(raw.reviewDecision),
     mergeable: str(raw.mergeable),
     mergeStateStatus: str(raw.mergeStateStatus),
-    comments: arr(raw.comments).map((c: any) => ({
-      id: str(c?.id),
-      author: login(c?.author),
-      body: str(c?.body),
-      createdAt: str(c?.createdAt),
-      url: str(c?.url),
-    })),
+    comments: arr(raw.comments).map((c: any) => {
+      const reactions = reactionsOf(c?.reactionGroups);
+      return {
+        id: str(c?.id),
+        author: login(c?.author),
+        body: str(c?.body),
+        createdAt: str(c?.createdAt),
+        url: str(c?.url),
+        ...(reactions.length > 0 ? { reactions } : {}),
+      };
+    }),
     reviews: arr(raw.reviews).map((r: any) => ({
       id: str(r?.id),
       author: login(r?.author),
@@ -412,7 +428,8 @@ const PR_THREAD_COMMENT_FIELDS = `id
               url
               diffHunk
               isMinimized
-              minimizedReason`;
+              minimizedReason
+              reactionGroups { content reactors { totalCount } }`;
 
 const PR_CONTEXT_GRAPHQL_QUERY = `
 query($owner: String!, $repo: String!, $number: Int!, $withComments: Boolean = true, $withReviews: Boolean = true, $withThreads: Boolean = true, $commentsAfter: String, $reviewsAfter: String, $threadsAfter: String) {
@@ -507,6 +524,7 @@ async function fetchGhThreadsAndBots(
       createdAt: String(c.createdAt ?? ''),
       url: String(c.url ?? ''),
       ...(c.diffHunk ? { diffHunk: String(c.diffHunk) } : {}),
+      ...(reactionsOf(c.reactionGroups).length > 0 ? { reactions: reactionsOf(c.reactionGroups) } : {}),
       ...(c.isMinimized === true ? { isMinimized: true, ...(typeof c.minimizedReason === 'string' && c.minimizedReason ? { minimizedReason: c.minimizedReason } : {}) } : {}),
     };
   };
