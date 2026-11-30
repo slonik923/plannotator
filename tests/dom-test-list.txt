@@ -1305,3 +1305,4 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/review-editor/components/Reactions.test.tsx
+packages/review-editor/components/ReviewSubmissionDialog.pending.test.tsx

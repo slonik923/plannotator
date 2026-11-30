@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { githubErrorDetail, submitGhPRReview } from "./pr-github";
+import { fetchGhPendingReview, githubErrorDetail, submitGhPRReview } from "./pr-github";
 import type { CommandResult, PRReviewFileComment, PRReviewFileLevelComment, PRRuntime } from "./pr-types";
 
 const REF = { platform: "github" as const, host: "github.com", owner: "o", repo: "r", number: 7 };
@@ -94,8 +94,10 @@ describe("submitGhPRReview file-level comments (#1599)", () => {
     await expect(
       submitGhPRReview(runtime, REF, "sha", "comment", "Body", [LINE], [FILE_A]),
     ).resolves.toEqual({ status: "complete" });
-    expect(calls).toHaveLength(2);
-    expect(calls[1].input).toEqual({
+    // The refusal names a pending review: it is looked for (none readable here), then the fallback runs.
+    expect(calls).toHaveLength(3);
+    expect(calls[1].args).toContain("--paginate");
+    expect(calls[2].input).toEqual({
       commit_id: "sha",
       body: "Body\n\n**src/a.ts:** Split this file.",
       event: "COMMENT",
@@ -271,7 +273,7 @@ describe("request_changes review event (#1611)", () => {
       if (isCreate(c)) return ok("{}");
     });
     await submitGhPRReview(runtime, REF, "sha", "request_changes", "Body", [LINE], [FILE_A]);
-    expect(calls[1].input.event).toBe("REQUEST_CHANGES");
+    expect(calls.filter(isCreate).at(-1)!.input.event).toBe("REQUEST_CHANGES");
   });
 
   test("GitHub's refusal on your own pull request reaches the error", async () => {
@@ -279,5 +281,48 @@ describe("request_changes review event (#1611)", () => {
     await expect(submitGhPRReview(runtime, REF, "sha", "request_changes", "Body", [LINE])).rejects.toThrow(
       "Can not request changes on your own pull request",
     );
+  });
+});
+
+describe("the person's pending review on GitHub", () => {
+  const isList = (c: Call) => c.args.includes("--paginate") && c.args.includes(REVIEWS);
+  const isListComments = (c: Call) => c.args.includes("--paginate") && c.args.includes(`${REVIEWS}/55/comments`);
+  const isPendingSubmit = (c: Call) => c.args[1] === `${REVIEWS}/55/events`;
+  const listed = ok(JSON.stringify([[{ id: 12, node_id: "PRR_12", state: "COMMENTED" }, { id: 55, node_id: "PRR_55", state: "PENDING", body: "Earlier words" }]]));
+  const pendingComments = ok(JSON.stringify([[{ path: "src/b.ts", line: 9, body: "Left earlier" }]]));
+
+  test("a create refused for it joins it: this review's threads are added and it is submitted with the event", async () => {
+    const { runtime, calls } = ghRuntime((c) => {
+      if (isCreate(c)) return fail("gh: Unprocessable Entity (HTTP 422): User can only have one pending review per pull request");
+      if (isList(c)) return listed;
+      if (isListComments(c)) return pendingComments;
+      if (isGraphql(c)) return THREAD_OK;
+      if (isPendingSubmit(c)) return ok("{}");
+    });
+    await expect(submitGhPRReview(runtime, REF, "sha", "approve", "Body", [LINE], [FILE_A])).resolves.toEqual({ status: "complete" });
+    const threads = calls.filter(isGraphql);
+    expect(threads.map((t) => t.input.variables)).toEqual([
+      { reviewId: "PRR_55", path: "src/a.ts", body: "Line remark", line: 3, side: "RIGHT" },
+      { reviewId: "PRR_55", path: "src/a.ts", body: "Split this file." },
+    ]);
+    expect(calls.find(isPendingSubmit)!.input).toEqual({ event: "APPROVE", body: "Earlier words\n\nBody" });
+    expect(calls.some((c) => c.args.includes("DELETE"))).toBe(false);
+  });
+
+  test("when the person chose to discard it, it is deleted first and the review posts as usual", async () => {
+    const { runtime, calls } = ghRuntime((c) => {
+      if (isList(c)) return listed;
+      if (isListComments(c)) return pendingComments;
+      if (c.args[1] === `${REVIEWS}/55` && c.args.includes("DELETE")) return ok("");
+      if (isCreate(c)) return ok("{}");
+    });
+    await expect(submitGhPRReview(runtime, REF, "sha", "comment", "Body", [LINE], [], { pendingReview: "discard" })).resolves.toEqual({ status: "complete" });
+    const order = calls.map((c) => (c.args.includes("DELETE") ? "delete" : isCreate(c) ? "create" : "read"));
+    expect(order.indexOf("delete")).toBeLessThan(order.indexOf("create"));
+  });
+
+  test("it is read with its comments for the submit dialog", async () => {
+    const { runtime } = ghRuntime((c) => (isList(c) ? listed : isListComments(c) ? pendingComments : undefined));
+    expect(await fetchGhPendingReview(runtime, REF)).toEqual({ id: 55, nodeId: "PRR_55", body: "Earlier words", comments: [{ path: "src/b.ts", line: 9, body: "Left earlier" }] });
   });
 });
