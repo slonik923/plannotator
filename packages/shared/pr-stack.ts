@@ -100,6 +100,33 @@ export async function resolvePRFullStackBaseRef(
   return null;
 }
 
+/** How far a shallow checkout's default branch is deepened, step by step, to reach the stack's merge base. */
+const FULL_STACK_DEEPEN_STEPS = [100, 500, 2000];
+
+/**
+ * A PR checkout is a shallow clone: the default branch holds one commit, so `origin/<default>...HEAD` has no merge
+ * base and the full-stack diff fails ("no merge base"). Deepen the default branch until the merge base is there.
+ * Does nothing when the merge base already exists, the checkout is not shallow, or the base is a local branch.
+ */
+export async function ensureFullStackMergeBase(
+  runtime: ReviewGitRuntime,
+  baseRef: string,
+  defaultBranch: string,
+  cwd?: string,
+): Promise<void> {
+  const hasMergeBase = async () =>
+    (await runtime.runGit(["--no-optional-locks", "merge-base", "--end-of-options", baseRef, "HEAD"], { cwd })).exitCode === 0;
+  if (await hasMergeBase()) return;
+  if (baseRef !== `origin/${defaultBranch}`) return;
+  const shallow = await runtime.runGit(["rev-parse", "--is-shallow-repository"], { cwd });
+  if (shallow.exitCode !== 0 || shallow.stdout.trim() !== "true") return;
+  for (const depth of FULL_STACK_DEEPEN_STEPS) {
+    const fetched = await runtime.runGit(["fetch", "--quiet", `--deepen=${depth}`, "origin", defaultBranch], { cwd });
+    if (fetched.exitCode !== 0) return;
+    if (await hasMergeBase()) return;
+  }
+}
+
 export async function runPRFullStackDiff(
   runtime: ReviewGitRuntime,
   metadata: PRMetadata,
@@ -122,6 +149,8 @@ export async function runPRFullStackDiff(
       error: `Could not find origin/${defaultBranch} or local ${defaultBranch} in this checkout.`,
     };
   }
+
+  await ensureFullStackMergeBase(runtime, baseRef, defaultBranch, cwd);
 
   const diffArgs = [
     "diff",
