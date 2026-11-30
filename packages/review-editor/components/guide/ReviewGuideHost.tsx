@@ -1,4 +1,6 @@
-import React, { useCallback, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo } from 'react';
+import { getPlatformLabel } from '@plannotator/shared/pr-types';
+import { chapterThreads, forgeThreadLineNotes, GuideChapterComments, GuideDiscussion } from './forgeComments';
 import { GuideHostProvider, type GuideDiffRendererContext, type GuideGlobalComments, type GuideHostValue } from '@plannotator/guide-viewer/host';
 import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
@@ -52,14 +54,35 @@ export const ReviewGuideHost: React.FC<{
   const hiddenNoteIds = noteActions?.hiddenNoteIds;
   const noteStatuses = noteActions?.statuses;
   const onNavigateToAnnotation = state.onNavigateToAnnotation;
+
+  // What the pull request already has, read only: its review threads on their lines and at each chapter's foot, its
+  // general comments and review summaries under the header. Loaded once the guide is open on a PR.
+  const pr = state.prMetadata ?? null;
+  const forge = pr ? getPlatformLabel(pr) : 'GitHub';
+  const prContext = state.prContext;
+  const fetchPRContext = state.fetchPRContext;
+  useEffect(() => {
+    if (pr && !prContext) fetchPRContext();
+    // Once per PR: a failed read is retried from the PR panel, not in a loop here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pr?.url]);
+  const threads = prContext?.reviewThreads;
+  const threadLineNotes = useMemo(() => forgeThreadLineNotes(threads, forge, pr), [threads, forge, pr]);
   const renderSectionFooter = useCallback(
     (index: number) => {
       const files = chapterFiles?.[index];
       if (!files) return null;
-      return <GuideChapterNotes annotations={notesAnnotations} chapterFiles={files} onReveal={onNavigateToAnnotation} hiddenNoteIds={hiddenNoteIds} statuses={noteStatuses} chapterRanges={chapterRanges?.[index]} />;
+      const onFile = threads ? chapterThreads(threads, files, chapterRanges?.[index]) : [];
+      return (
+        <>
+          <GuideChapterNotes annotations={notesAnnotations} chapterFiles={files} onReveal={onNavigateToAnnotation} hiddenNoteIds={hiddenNoteIds} statuses={noteStatuses} chapterRanges={chapterRanges?.[index]} />
+          <GuideChapterComments threads={onFile} forge={forge} onReveal={state.onGuideRevealFile} />
+        </>
+      );
     },
-    [chapterFiles, chapterRanges, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses],
+    [chapterFiles, chapterRanges, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses, threads, forge, state.onGuideRevealFile],
   );
+  const renderDiscussion = useCallback(() => (pr ? <GuideDiscussion context={prContext} pr={pr} /> : null), [pr, prContext]);
 
   const getDiffRendererProps = useCallback(
     ({ focused }: GuideDiffRendererContext): InAppRendererProps => ({
@@ -73,6 +96,7 @@ export const ReviewGuideHost: React.FC<{
       fontFamily: state.fontFamily,
       fontSize: state.fontSize,
       annotations: state.allAnnotations,
+      hostLineNotes: threadLineNotes,
       selectedAnnotationId: state.selectedAnnotationId,
       scrollTargetAnnotation: state.scrollTargetAnnotation,
       // Only the focused card is the selection target; a shared pending
@@ -113,7 +137,7 @@ export const ReviewGuideHost: React.FC<{
       onClickAIMarker: state.onClickAIMarker,
       getAIHistoryForFile: state.getAIHistoryForFile,
     }),
-    [state],
+    [state, threadLineNotes],
   );
 
   const renderOverviewDiagram = useMemo(() => overviewDiagramRenderer(state.diagramEngine), [state.diagramEngine]);
@@ -137,8 +161,9 @@ export const ReviewGuideHost: React.FC<{
       ...(globalComments ? { globalComments } : {}),
       ...(collapseAll ? { collapseAll } : {}),
       ...(chapterFiles ? { renderSectionFooter } : {}),
+      renderDiscussion,
     }),
-    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter, renderDiscussion],
   );
 
   return <GuideHostProvider value={value}>{children}</GuideHostProvider>;

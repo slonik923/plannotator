@@ -189,6 +189,11 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    */
   globalComments?: GuideGlobalComments;
   /**
+   * What the review already says elsewhere, drawn under the guide's header (the review app: the pull request's own
+   * general comments and review summaries). Absent: nothing there.
+   */
+  renderDiscussion?: () => React.ReactNode | null;
+  /**
    * The layout the host's renderer draws, for a content-fit box's first estimate (GuideView `fitFileHeights`):
    * Split pairs a removed line with an added one on one row. Absent: counted as Unified (an over-estimate in Split,
    * which the renderer's measured height then corrects).

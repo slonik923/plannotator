@@ -358,6 +358,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
       </div>}
 
       {host.globalComments && <GuideGlobalCommentList globalComments={host.globalComments} />}
+      {host.renderDiscussion?.()}
 
       {guide.overview && <GuideOverview overview={guide.overview} renderLink={renderLink} plain={threadHeading} />}
       {!guide.overview?.diagram && overviewFigure}

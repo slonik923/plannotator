@@ -1072,3 +1072,5 @@ packages/review-editor/components/noteGutterMarks.test.ts
 packages/review-editor/components/TextLinks.test.tsx
 packages/review-editor/components/guide/GuideScreen.fitHeights.test.tsx
 packages/review-editor/components/guide/GuideHeadBanner.test.tsx
+packages/review-editor/components/guide/forgeComments.test.tsx
+packages/review-editor/components/ReviewSidebar.forge.test.tsx

@@ -21,7 +21,9 @@ import { FileNameChip } from './FileNameChip';
 import { AITab } from './AITab';
 import { AgentsTab, type AgentLaunchParams, type AgentLaunchResult } from '@plannotator/ui/components/AgentsTab';
 import type { FindingLike } from '@plannotator/ui/components/AgentsTab';
-import type { PRMetadata } from '@plannotator/shared/pr-types';
+import type { PRMetadata, PRReviewThread } from '@plannotator/shared/pr-types';
+import { ForgeSidebarEntry, ForgeSidebarPending, ForgeSidebarThread, isPendingThread, pendingNotInThreads, type DiscussionEntry, type PendingForgeComment } from './guide/forgeComments';
+import { prThreadPlace } from '../live/PRThreadCard';
 import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
 import type { AIChatEntry, PendingPermission } from '../hooks/useAIChat';
 import type { SessionAskAction } from '@plannotator/ui/components/ai/SessionAskNotice';
@@ -45,6 +47,20 @@ export interface ReviewSidebarExtraTab {
   render: () => React.ReactNode;
 }
 
+
+export interface SidebarForgeComments {
+  label: string;
+  prUrl?: string;
+  threads: readonly PRReviewThread[];
+  entries: readonly DiscussionEntry[];
+  pending: readonly PendingForgeComment[];
+  onRevealLine?: (filePath: string, line: number, side: 'old' | 'new') => void;
+}
+
+type FileItem =
+  | { kind: 'annotation'; line: number; annotation: CodeAnnotation }
+  | { kind: 'thread'; line: number; thread: PRReviewThread; pending: boolean }
+  | { kind: 'pending'; line: number; comment: PendingForgeComment };
 
 interface ReviewSidebarProps {
   isOpen: boolean;
@@ -88,6 +104,9 @@ interface ReviewSidebarProps {
   onSelectCommentAnnotation?: (id: string | null) => void;
   onDeleteCommentAnnotation?: (id: string) => void;
   prMetadata?: PRMetadata | null;
+  /** The pull request's own comments, read only, beside the reviewer's: its review threads in their files, its general
+   *  comments and review summaries under Global comments, and the reviewer's pending comments on the forge. */
+  forge?: SidebarForgeComments | null;
   // AI props
   aiAvailable?: boolean;
   aiMessages?: AIChatEntry[];
@@ -275,6 +294,9 @@ function compareCodeAnnotations(a: CodeAnnotation, b: CodeAnnotation): number {
 
 const NO_EXTRA_TABS: readonly ReviewSidebarExtraTab[] = [];
 
+const NO_THREADS: readonly PRReviewThread[] = [];
+const NO_PENDING: readonly PendingForgeComment[] = [];
+
 export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   isOpen,
   onClose,
@@ -283,7 +305,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   presentation = 'panel',
   closing = false,
   activeTab,
-  annotations,
+  annotations: allAnnotations,
   files,
   selectedAnnotationId,
   onSelectAnnotation,
@@ -306,6 +328,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   onSelectCommentAnnotation,
   onDeleteCommentAnnotation,
   prMetadata,
+  forge,
   aiAvailable = false,
   aiMessages = [],
   isAICreatingSession = false,
@@ -339,7 +362,16 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   canOpenGuideJob,
 }) => {
   const noteActions = useNoteActions();
-  const totalCount = annotations.length + (editorAnnotations?.length ?? 0) + (descriptionAnnotations?.length ?? 0) + (commentAnnotations?.length ?? 0);
+  // The agent's notes are reading aids: they stay in the code and the guide, not in this list of comments.
+  const annotations = React.useMemo(() => allAnnotations.filter((a) => !isNoteAnnotation(a)), [allAnnotations]);
+  // The forge's own comments, read only: its threads in their files (the reviewer's pending ones marked so), the rest
+  // of the reviewer's pending comments, and its general comments and review summaries, newest first.
+  const forgeThreads = forge?.threads ?? NO_THREADS;
+  const forgePending = forge?.pending ?? NO_PENDING;
+  const forgeExtraPending = React.useMemo(() => pendingNotInThreads(forgePending, forgeThreads), [forgePending, forgeThreads]);
+  const forgeEntries = React.useMemo(() => [...(forge?.entries ?? [])].reverse(), [forge?.entries]);
+  const forgeCount = forgeThreads.length + forgeExtraPending.length + forgeEntries.length;
+  const totalCount = annotations.length + forgeCount + (editorAnnotations?.length ?? 0) + (descriptionAnnotations?.length ?? 0) + (commentAnnotations?.length ?? 0);
   const [copied, setCopied] = useState(false);
   // General-comment composer state lives HERE, not in GeneralCommentComposer:
   // the two placements (empty state vs section header) are different branches,
@@ -410,6 +442,30 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
 
     return { generalAnnotations: general, groupedAnnotations: grouped, prGroups: prs, isMultiPR: multiPR };
   }, [annotations]);
+
+  // Each file's items: the reviewer's comments and the forge's threads and pending comments, by line (a whole-file
+  // item first). Files keep the order the reviewer's comments give them; files with only forge items follow.
+  const fileItems = React.useMemo(() => {
+    const byFile = new Map<string, FileItem[]>();
+    const add = (path: string, item: FileItem) => byFile.set(path, [...(byFile.get(path) ?? []), item]);
+    for (const [path, anns] of groupedAnnotations) for (const annotation of anns) add(path, { kind: 'annotation', line: annotation.lineStart, annotation });
+    for (const thread of forgeThreads) add(thread.path, { kind: 'thread', line: prThreadPlace(thread)?.line ?? 0, thread, pending: isPendingThread(thread, forgePending) });
+    for (const comment of forgeExtraPending) add(comment.path, { kind: 'pending', line: comment.line ?? 0, comment });
+    for (const items of byFile.values()) items.sort((a, b) => a.line - b.line);
+    return byFile;
+  }, [groupedAnnotations, forgeThreads, forgePending, forgeExtraPending]);
+  const revealThread = React.useCallback((thread: PRReviewThread) => {
+    const place = prThreadPlace(thread);
+    if (place) forge?.onRevealLine?.(thread.path, place.line, place.side);
+  }, [forge]);
+  const revealPending = React.useCallback((comment: PendingForgeComment) => {
+    if (comment.line) forge?.onRevealLine?.(comment.path, comment.line, 'new');
+  }, [forge]);
+  const renderFileItem = (item: FileItem) => {
+    if (item.kind === 'annotation') return renderAnnotationCard(item.annotation);
+    if (item.kind === 'thread') return <ForgeSidebarThread key={`forge:${item.thread.id}`} thread={item.thread} forge={forge?.label ?? 'GitHub'} pending={item.pending} onReveal={revealThread} />;
+    return <ForgeSidebarPending key={`pending:${item.comment.path}:${item.comment.line}:${item.comment.body.slice(0, 40)}`} comment={item.comment} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} onReveal={revealPending} />;
+  };
 
   if (!isOpen) return null;
 
@@ -735,7 +791,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                 </PanelEmptyState>
               ) : (
                 <div className="p-2 space-y-4">
-                  {(generalAnnotations.length > 0 || onAddGeneralComment) && (
+                  {(generalAnnotations.length > 0 || forgeEntries.length > 0 || onAddGeneralComment) && (
                     <div>
                       {/* z above the file/PR sticky headers (z-10/z-20) so the
                           anchored composer popover is never painted under a
@@ -755,9 +811,12 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                           />
                         )}
                       </div>
-                      {generalAnnotations.length > 0 && (
+                      {(generalAnnotations.length > 0 || forgeEntries.length > 0) && (
                         <div className="space-y-1">
                           {generalAnnotations.map((annotation) => renderAnnotationCard(annotation))}
+                          {forgeEntries.map((entry) => (
+                            <ForgeSidebarEntry key={`${entry.kind}:${entry.id}`} entry={entry} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} />
+                          ))}
                         </div>
                       )}
                     </div>
@@ -788,13 +847,13 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                       );
                     })
                   ) : (
-                    Array.from(groupedAnnotations.entries()).map(([filePath, fileAnnotations]) => (
+                    Array.from(fileItems.entries()).map(([filePath, items]) => (
                       <div key={filePath}>
                         <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm px-2 py-1 text-xs font-mono text-muted-foreground truncate">
                           {filePath.split('/').pop()}
                         </div>
                         <div className="space-y-1">
-                          {fileAnnotations.map((annotation) => renderAnnotationCard(annotation))}
+                          {items.map(renderFileItem)}
                         </div>
                       </div>
                     ))

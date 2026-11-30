@@ -177,7 +177,8 @@ import {
   type CompactReviewAction,
   type CompactReviewDestination,
 } from './components/ReviewHeaderMenu';
-import { ReviewSidebar } from './components/ReviewSidebar';
+import { ReviewSidebar, type SidebarForgeComments } from './components/ReviewSidebar';
+import { discussionEntries, type PendingForgeComment } from './components/guide/forgeComments';
 import type { ReviewSidebarTab } from './components/ReviewSidebar';
 import { useSidebar } from '@plannotator/ui/hooks/useSidebar';
 import { useViewportEnvironment } from '@plannotator/ui/hooks/useViewportEnvironment';
@@ -3655,6 +3656,44 @@ const ReviewApp: React.FC = () => {
   }, [handleScrollToAILines]);
   const dropSentComments = useCallback((ids: readonly string[]) => ids.forEach((id) => handleDeleteAnnotation(id)), [handleDeleteAnnotation]);
   const restoreTakenComments = useCallback((back: CodeAnnotation[]) => setAnnotations((current) => [...current, ...back.filter((c) => !current.some((a) => a.id === c.id))]), []);
+  // The right panel's Comments: the pull request's own comments beside the reviewer's, read only, and the reviewer's
+  // pending comments on the forge (GitHub shows a pending review only to its author). Read when the PR opens and again
+  // whenever its context is read.
+  const [myPendingForgeComments, setMyPendingForgeComments] = useState<PendingForgeComment[]>([]);
+  useEffect(() => {
+    if (prMetadata?.platform !== 'github' || !prMetadata.url) {
+      setMyPendingForgeComments([]);
+      return;
+    }
+    let alive = true;
+    fetch(`/api/pr-pending-review?url=${encodeURIComponent(prMetadata.url)}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { pending?: { comments?: PendingForgeComment[] } | null } | null) => {
+        if (alive) setMyPendingForgeComments(data?.pending?.comments ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [prMetadata, prContext]);
+  useEffect(() => {
+    if (reviewSidebar.isOpen && prMetadata && !prContext && !isPRContextLoading) fetchPRContext();
+    // Once per opening: a failed read is retried from the PR panel, not in a loop here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reviewSidebar.isOpen, prMetadata?.url]);
+  const sidebarForge = useMemo<SidebarForgeComments | null>(
+    () => (prMetadata
+      ? {
+          label: getPlatformLabel(prMetadata),
+          prUrl: prMetadata.url,
+          threads: prContext?.reviewThreads ?? [],
+          entries: discussionEntries(prContext),
+          pending: myPendingForgeComments,
+          onRevealLine: (filePath, line, side) => revealLiveLines(filePath, line, line, side),
+        }
+      : null),
+    [prMetadata, prContext, myPendingForgeComments, revealLiveLines],
+  );
   const liveReview = useLiveReview({ files, annotations, dropAnnotations: prMetadata ? null : dropSentComments, restoreAnnotations: restoreTakenComments, revealLines: revealLiveLines, openTab: reviewSidebar.open, pr: livePR });
   const sidebarExtraTabs = useMemo(
     () => [...(liveReview.tab ? [liveReview.tab] : []), ...(referencesTab ? [referencesTab] : [])],
@@ -7079,6 +7118,7 @@ const ReviewApp: React.FC = () => {
                 presentation={isCompactTouchLayout ? 'overlay' : 'panel'}
                 activeTab={reviewSidebar.activeTab}
                 annotations={visibleAnnotations}
+                forge={sidebarForge}
                 files={files}
                 selectedAnnotationId={selectedAnnotationId}
                 onSelectAnnotation={handleSelectAnnotation}
