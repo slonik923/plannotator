@@ -4312,7 +4312,8 @@ export async function startReviewServer(options: {
 					annotationList,
 					approved ? (hasContent ? "approved-with-notes" : "lgtm") : "feedback",
 				);
-				if (durable) reviewDrafts.settle(currentDraftKeys(), readDraftGenerationFromBody(body), url.searchParams.get("client"));
+				// Feedback that asks the agent to word comments made from notes keeps the draft (as the Bun server).
+				if (durable && body.keepDraft !== true) reviewDrafts.settle(currentDraftKeys(), readDraftGenerationFromBody(body), url.searchParams.get("client"));
 				resolveDecision({
 					approved,
 					feedback: feedbackText,

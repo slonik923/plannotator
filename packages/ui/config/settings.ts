@@ -579,6 +579,19 @@ export const SETTINGS = {
     serverKey: undefined, fromServer: undefined, toServer: undefined,
   },
 
+  // After a review is posted to the PR platform the session stays open (the window keeps working, the posted
+  // comments are marked); on, posting ends the session as it used to (the status line goes to the agent at once).
+  reviewCloseAfterPost: {
+    defaultValue: false as boolean,
+    fromCookie: () => {
+      const value = storage.getItem('plannotator-review-close-after-post');
+      return value === 'true' ? true : value === 'false' ? false : undefined;
+    },
+    toCookie: (value: boolean) =>
+      storage.setItem('plannotator-review-close-after-post', String(value)),
+    serverKey: undefined, fromServer: undefined, toServer: undefined,
+  },
+
   // The same for "Used by" notes (`kind: 'used-by'`), their own group.
   reviewShowUsedBy: {
     defaultValue: true as boolean,

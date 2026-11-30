@@ -1162,6 +1162,8 @@ const ReviewApp: React.FC = () => {
       if (wasGone) dismissSendFailureToast('agent-gone');
     },
   });
+  const externalAnnotationsRef = useRef(externalAnnotations);
+  externalAnnotationsRef.current = externalAnnotations;
   const agentJobs = useAgentJobs({ enabled: !!origin && aiUIEnabled });
   const agentFindingSourcesKey = agentJobs.jobs.map((job) => job.source).sort().join('\0');
   const agentFindingSources = useMemo(
@@ -4766,15 +4768,27 @@ const ReviewApp: React.FC = () => {
     setScrollTargetAnnotation(prev => ({ id, token: (prev?.token ?? 0) + 1 }));
   }, [files, handleFileSwitch, prMetadata, prDiffScope, guideOpen, openCallFlowPanel, handleFileViewChange, openRepoFile, visiblePaths, showNote]);
 
+  // "Ask Claude" for one comment waiting for the agent's wording, the session staying open: through Ask this session
+  // (the session bridge), the only live channel to the agent that opened the review. Without one, Send feedback
+  // carries the request and keeps the draft (`keepDraft`).
+  const askClaudeForWording = useCallback((commentId: string) => {
+    const comment = allAnnotationsRef.current.find(a => a.id === commentId);
+    if (!comment || !isAwaitingWording(comment)) return;
+    const request = exportWordingRequests([comment], window.location.origin);
+    reviewSidebar.open('ai');
+    askAI({ prompt: `${request}\nPost the final comment now with \`replaces\` as shown; then reply here in one line.` });
+  }, [askAI, reviewSidebar]);
+
   const noteActions = useMemo<NoteActions>(() => ({
     hideNote,
     showNote,
+    ...(hasSessionBridge ? { askClaude: askClaudeForWording } : {}),
     commentFromNote: handleCommentFromNote,
     hiddenNoteIds,
     statuses: noteStatusById,
     revealAnnotation: handleNavigateToAnnotation,
     notes: diffNotes,
-  }), [hideNote, showNote, handleCommentFromNote, hiddenNoteIds, noteStatusById, handleNavigateToAnnotation, diffNotes]);
+  }), [hideNote, showNote, hasSessionBridge, askClaudeForWording, handleCommentFromNote, hiddenNoteIds, noteStatusById, handleNavigateToAnnotation, diffNotes]);
 
   // --- Links in review text (guide prose, note text, the PR description): symbols through today's code
   // navigation, review files through Go to File's jump, PR refs to their page or, in the stack, a switch in place.
@@ -5257,6 +5271,8 @@ const ReviewApp: React.FC = () => {
           approved: false,
           feedback: feedbackMarkdown,
           annotations: feedbackAnnotations,
+          // Comments waiting for the agent's wording: the draft stays, so they come back next session.
+          ...(wordingRequestCount > 0 && { keepDraft: true }),
           ...(effectiveAgent && { agentSwitch: effectiveAgent }),
         })),
       }).catch(throwUnreachable);
@@ -5285,13 +5301,60 @@ const ReviewApp: React.FC = () => {
     } finally {
       sendSettled();
     }
-  }, [feedbackUrl, feedbackMarkdown, feedbackAnnotations, getDraftGeneration, flushReviewProgress]);
+  }, [feedbackUrl, feedbackMarkdown, feedbackAnnotations, wordingRequestCount, getDraftGeneration, flushReviewProgress]);
 
   // Exit review session without sending any feedback
+  // The platform status line (the review was posted), delivered to the agent as the session's decision: when posting
+  // ends the session (the `reviewCloseAfterPost` setting), at once; otherwise when the reviewer closes.
+  const pendingPlatformStatusRef = useRef<{ statusMessage: string; effectiveAgent: string | null | undefined } | null>(null);
+  const [hasPostedReview, setHasPostedReview] = useState(false);
+  const sendPlatformStatus = useCallback(async (statusMessage: string, effectiveAgent: string | null | undefined) => {
+    await flushReviewProgress();
+    await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify(withServerSession({
+        // Tombstones the draft (and its PR target key) at this generation,
+        // like the agent-path decisions, so no late autosave revives it.
+        draftGeneration: getDraftGeneration(),
+        approved: false,
+        feedback: statusMessage,
+        annotations: [],
+        // Marks this as the platform status post: the Claude Code mod logs
+        // it instead of starting a turn, and OpenCode, Pi and the CLI output
+        // deliver the status line verbatim, without the request-changes
+        // suffix. Never inferred from the empty annotations: agent-path
+        // feedback can be all PR description / PR comment / editor
+        // comments, which ride only in `feedback`.
+        platform: true,
+        ...(effectiveAgent && { agentSwitch: effectiveAgent }),
+      })),
+    }).catch(() => {});
+  }, [flushReviewProgress, getDraftGeneration]);
+  // Posted comments are marked (`postedAt`): never posted again, and a note made into one reads "Posted". The
+  // reviewer's own are marked in place (and saved with the draft); posted annotations the server keeps through PATCH.
+  const markAnnotationsPosted = useCallback((ids: ReadonlySet<string>) => {
+    if (ids.size === 0) return;
+    const postedAt = Date.now();
+    setAnnotations(prev => prev.map(a => (ids.has(a.id) && !a.postedAt ? { ...a, postedAt } : a)));
+    for (const ext of externalAnnotationsRef.current) {
+      if (!ids.has(ext.id) || ext.postedAt) continue;
+      void Promise.resolve(updateExternalAnnotation(ext.id, { postedAt })).catch(() => {});
+    }
+  }, [updateExternalAnnotation]);
+
   const handleExit = useCallback(async () => {
     setIsExiting(true);
     try {
       await flushReviewProgress();
+      // A review was posted while the session stayed open: Close delivers its status line, as posting used to.
+      const posted = pendingPlatformStatusRef.current;
+      if (posted) {
+        await sendPlatformStatus(posted.statusMessage, posted.effectiveAgent);
+        setSubmitted('feedback');
+        return;
+      }
       const res = await fetch(withServerSessionQuery(`${exitUrl}draftGeneration=${getDraftGeneration()}`), { method: 'POST' });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
@@ -5306,7 +5369,7 @@ const ReviewApp: React.FC = () => {
       console.error('Failed to exit review:', error);
       setIsExiting(false);
     }
-  }, [exitUrl, getDraftGeneration, flushReviewProgress]);
+  }, [exitUrl, getDraftGeneration, flushReviewProgress, sendPlatformStatus]);
 
   // Approve — bare (LGTM), with a composer note, or with the live annotations
   // riding along (PR5 delivery, spec §6.4). The old LGTM placeholder is gone:
@@ -5627,7 +5690,6 @@ const ReviewApp: React.FC = () => {
 
       setPlatformCommentDialog(null);
       setPlatformPostedUrls(openUrls);
-      setSubmitted(action === 'approve' ? 'approved' : 'feedback');
 
       if (platformOpenPR) {
         settlePendingTab(pendingTab, openUrls, window as unknown as TabOpener);
@@ -5644,35 +5706,29 @@ const ReviewApp: React.FC = () => {
         : action === 'request_changes' && attempt.postedAs !== 'comment'
           ? `Changes requested on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`
           : `${mrLabel === 'MR' ? 'Merge request' : 'Pull request'} reviewed on ${platformLabel}${prLinks ? ': ' + prLinks : ''}`;
-      await flushReviewProgress();
-      fetch('/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        keepalive: true,
-        body: JSON.stringify(withServerSession({
-          // Tombstones the draft (and its PR target key) at this generation,
-          // like the agent-path decisions, so no late autosave revives it.
-          draftGeneration: getDraftGeneration(),
-          approved: false,
-          feedback: statusMessage,
-          annotations: [],
-          // Marks this as the platform status post: the Claude Code mod logs
-          // it instead of starting a turn, and OpenCode, Pi and the CLI output
-          // deliver the status line verbatim, without the request-changes
-          // suffix. Never inferred from the empty annotations: agent-path
-          // feedback can be all PR description / PR comment / editor
-          // comments, which ride only in `feedback`.
-          platform: true,
-          ...(effectiveAgent && { agentSwitch: effectiveAgent }),
-        })),
-      }).catch(() => {});
+
+      // Posting is not a decision: the session stays open (unless the reviewer chose otherwise in settings). The
+      // posted comments are marked and never posted again; the status line reaches the agent when they Close.
+      if (!configStore.get('reviewCloseAfterPost')) {
+        const postedIds = new Set(updatedTargets.filter(t => t.status === 'success').flatMap(t => t.annotationIds ?? []));
+        markAnnotationsPosted(postedIds);
+        pendingPlatformStatusRef.current = { statusMessage, effectiveAgent };
+        setHasPostedReview(true);
+        toast.success(statusMessage.replace(/: https?:\/\/\S+.*$/, ''), {
+          ...(openUrls[0] ? { action: { label: 'View', onClick: () => window.open(openUrls[0], '_blank', 'noopener,noreferrer') } } : {}),
+        });
+        return;
+      }
+
+      setSubmitted(action === 'approve' ? 'approved' : 'feedback');
+      await sendPlatformStatus(statusMessage, effectiveAgent);
     } catch (err) {
       closePendingTab(pendingTab);
       setPlatformActionError(err instanceof Error ? err.message : 'Failed to submit review');
     } finally {
       setIsPlatformActioning(false);
     }
-  }, [platformOpenPR, platformLabel, mrLabel, prMetadata, getDraftGeneration, flushReviewProgress]);
+  }, [platformOpenPR, platformLabel, mrLabel, prMetadata, sendPlatformStatus, markAnnotationsPosted]);
 
   // Entry point for the submit gestures (dialog button, Mod+Enter). Must stay
   // synchronous up to openPendingTab: browsers only allow the tab while the
@@ -6536,10 +6592,11 @@ const ReviewApp: React.FC = () => {
                     <ExitButton
                       appearance="ghost"
                       labelBreakpoint="lg"
-                      onClick={() => totalAnnotationCount > 0 ? setShowExitWarning(true) : handleExit()}
+                      // After a post the review already went out: Close ends the session (and tells the agent) at once.
+                      onClick={() => !hasPostedReview && totalAnnotationCount > 0 ? setShowExitWarning(true) : handleExit()}
                       disabled={busyWithPlatformDecision}
                       isLoading={isExiting}
-                      title="Close review without feedback"
+                      title={hasPostedReview ? 'Close review' : 'Close review without feedback'}
                     />
                     <DecisionControl
                       spec={platformDecisionSpec}

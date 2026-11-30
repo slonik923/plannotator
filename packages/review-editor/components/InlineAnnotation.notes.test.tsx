@@ -134,6 +134,33 @@ describe.skipIf(!hasDom)('a note in the diff', () => {
   });
 });
 
+describe.skipIf(!hasDom)('Ask Claude on a comment waiting for wording', () => {
+  const waiting: DiffAnnotationMetadata = { annotationId: 'c1', type: 'comment', fromNote: { id: 'note-1', kind: 'risk', text: 'x' }, forClaude: 'Shorter' };
+
+  test('with a live agent channel, it asks for that one comment and the review stays as it is', async () => {
+    const asked: string[] = [];
+    const { actions } = recorder({ askClaude: (id) => { asked.push(id); } });
+    const el = await mount(
+      <NoteActionsProvider value={actions}>
+        <InlineAnnotation metadata={waiting} onSelect={() => {}} onEdit={() => {}} onDelete={() => {}} />
+      </NoteActionsProvider>,
+    );
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-ask-claude]')!.click());
+    expect(asked).toEqual(['c1']);
+  });
+
+  test('without one (no session bridge), there is no button: Send feedback carries the request', async () => {
+    const { actions } = recorder();
+    const el = await mount(
+      <NoteActionsProvider value={actions}>
+        <InlineAnnotation metadata={waiting} onSelect={() => {}} onEdit={() => {}} onDelete={() => {}} />
+      </NoteActionsProvider>,
+    );
+    expect(el.querySelector('[data-waiting-for-wording]')).not.toBeNull();
+    expect(el.querySelector('[data-ask-claude]')).toBeNull();
+  });
+});
+
 describe.skipIf(!hasDom)('Comment on a note opens the shared comment box', () => {
   const PATCH = ['diff --git a/refund.ts b/refund.ts', '--- a/refund.ts', '+++ b/refund.ts', '@@ -1,2 +1,3 @@', ' a', '+b', ' c', ''].join('\n');
 

@@ -413,3 +413,19 @@ describe('comments waiting for the agent\'s wording are held back', () => {
     expect(target.annotationCount).toBe(1);
   });
 });
+
+describe('the session stays open after posting', () => {
+  const PR_URL = 'https://github.com/acme/widgets/pull/42';
+  const meta = { number: 42, title: 'T', repo: 'acme/widgets' };
+  const base = { side: 'new' as const, createdAt: 1, prUrl: PR_URL, type: 'comment' as const, scope: 'line' as const, filePath: 'src/a.ts' };
+
+  test('a target names the annotations it posts; one already posted is never posted again', () => {
+    const annotations: CodeAnnotation[] = [
+      { ...base, id: 'fresh', lineStart: 3, lineEnd: 3, text: 'New words' },
+      { ...base, id: 'done', lineStart: 4, lineEnd: 4, text: 'Posted earlier', postedAt: 123 },
+    ];
+    const [target] = buildReviewSubmission(annotations, [], PR_URL, new Set(['src/a.ts']), meta, undefined, 'github').targets;
+    expect(target.annotationIds).toEqual(['fresh']);
+    expect(target.fileComments.map((c) => c.body)).toEqual(['New words']);
+  });
+});

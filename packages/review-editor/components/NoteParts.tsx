@@ -20,7 +20,9 @@ export const CommentFromNoteMeta: React.FC<{
   fromNote?: { kind?: string; text: string };
   forClaude?: string;
   waiting: boolean;
-}> = ({ fromNote, forClaude, waiting }) => {
+  /** Ask the session's agent for this comment's wording now, the review staying open (absent: no live channel). */
+  onAskClaude?: () => void;
+}> = ({ fromNote, forClaude, waiting, onAskClaude }) => {
   if (!fromNote) return null;
   return (
     <div className="mb-1 flex flex-col gap-0.5" data-comment-from-note="">
@@ -31,8 +33,18 @@ export const CommentFromNoteMeta: React.FC<{
         </div>
       )}
       {waiting && (
-        <div data-waiting-for-wording="" className="text-xs italic text-muted-foreground">
-          Waiting for Claude's wording: not posted until the agent answers.
+        <div data-waiting-for-wording="" className="flex items-center gap-2 text-xs italic text-muted-foreground">
+          <span>Waiting for Claude's wording: not posted until the agent answers.</span>
+          {onAskClaude && (
+            <button
+              type="button"
+              data-ask-claude=""
+              onClick={(e) => { e.stopPropagation(); onAskClaude(); }}
+              className="flex-none rounded px-1.5 py-0.5 not-italic text-[11px] text-primary hover:bg-primary/10"
+            >
+              Ask Claude
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -64,7 +76,7 @@ export const NoteStatusChip: React.FC<{ status: NoteStatus; onReveal?: (id: stri
     title="Go to the comment"
     onClick={(e) => { e.stopPropagation(); onReveal?.(status.commentId); }}
     className={`flex-none rounded-full border px-1.5 py-px text-[10px] font-medium leading-tight ${
-      status.state === 'waiting' ? 'border-dashed border-border text-muted-foreground' : 'border-primary/40 text-primary'
+      status.state === 'waiting' ? 'border-dashed border-border text-muted-foreground' : status.state === 'posted' ? 'border-success/40 text-success' : 'border-primary/40 text-primary'
     } enabled:hover:bg-muted`}
   >
     {NOTE_STATUS_LABEL[status.state]}

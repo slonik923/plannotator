@@ -131,14 +131,14 @@ export function noteKindColorVar(kind: string | undefined): string {
 /**
  * Where a note stands once the reviewer made a comment of it: "in-review"
  * while that comment waits to be posted, "waiting" while it carries a note
- * for Claude. (Plannotator keeps no per-comment posted state: a posted review
- * ends the session, so there is no "posted" here.)
+ * for Claude, "posted" once it went out in a review posted to the PR platform
+ * (`postedAt`; the session stays open after posting).
  */
-export type NoteStatus = { state: 'in-review' | 'waiting'; commentId: string };
+export type NoteStatus = { state: 'in-review' | 'waiting' | 'posted'; commentId: string };
 
 type StatusFields = Pick<
   CodeAnnotation,
-  'id' | 'type' | 'filePath' | 'lineStart' | 'lineEnd' | 'side' | 'text' | 'fromNote' | 'forClaude'
+  'id' | 'type' | 'filePath' | 'lineStart' | 'lineEnd' | 'side' | 'text' | 'fromNote' | 'forClaude' | 'postedAt'
 >;
 
 /**
@@ -152,7 +152,7 @@ export function noteStatuses<T extends StatusFields>(annotations: readonly T[]):
   if (notes.length === 0) return statuses;
   const comments = annotations.filter((a) => !isNoteAnnotation(a));
   const status = (comment: T): NoteStatus => ({
-    state: comment.forClaude?.trim() ? 'waiting' : 'in-review',
+    state: comment.postedAt ? 'posted' : comment.forClaude?.trim() ? 'waiting' : 'in-review',
     commentId: comment.id,
   });
   for (const note of notes) {
@@ -171,6 +171,7 @@ export function noteStatuses<T extends StatusFields>(annotations: readonly T[]):
 export const NOTE_STATUS_LABEL: Record<NoteStatus['state'], string> = {
   'in-review': 'In review',
   waiting: 'Waiting for Claude',
+  posted: 'Posted',
 };
 
 /**

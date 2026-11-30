@@ -62,6 +62,9 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
         leading={
           <>
             {isNote && <NoteKindBadge kind={metadata.noteKind} className="flex-none" />}
+            {metadata.postedAt && (
+              <span data-comment-posted="" className="flex-none rounded-full border border-border px-1.5 text-[10px] text-muted-foreground" title="Posted to the pull request">Posted</span>
+            )}
             {severity && (
               <span className={`w-2 h-2 rounded-full flex-shrink-0 ${severity.dot}`} title={severity.label} />
             )}
@@ -84,7 +87,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
         />
       )}
       </div>
-      <CommentFromNoteMeta fromNote={metadata.fromNote} forClaude={metadata.forClaude} waiting={waiting} />
+      <CommentFromNoteMeta fromNote={metadata.fromNote} forClaude={metadata.forClaude} waiting={waiting} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(metadata.annotationId) : undefined} />
       {metadata.text && (
         <ClampedCommentBody className="review-comment-body">{renderInlineMarkdown(metadata.text)}</ClampedCommentBody>
       )}

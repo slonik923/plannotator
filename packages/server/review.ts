@@ -4399,6 +4399,7 @@ export async function startReviewServer(
                 agentSwitch?: string;
                 draftGeneration?: number;
                 platform?: unknown;
+                keepDraft?: unknown;
               };
               if (checkServerSession(body, serverSession) === "mismatch") {
                 return Response.json(serverSessionMismatchBody(), { status: 409 });
@@ -4427,7 +4428,9 @@ export async function startReviewServer(
                 annotationsValue,
                 approved ? (hasContent ? "approved-with-notes" : "lgtm") : "feedback",
               );
-              if (durable) reviewDrafts.settle(currentDraftKeys(), readDraftGenerationFromBody(body), url.searchParams.get("client"));
+              // Feedback that asks the agent to word comments made from notes keeps the draft: those comments (and
+              // the rest of the review) come back in the next session, where the agent's wording replaces them.
+              if (durable && body.keepDraft !== true) reviewDrafts.settle(currentDraftKeys(), readDraftGenerationFromBody(body), url.searchParams.get("client"));
               resolveDecision({
                 approved,
                 feedback: feedbackValue,

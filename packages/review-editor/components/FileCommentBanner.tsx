@@ -152,7 +152,7 @@ export const FileCommentCard: React.FC<{
         />
       )}
       </div>
-      <CommentFromNoteMeta fromNote={comment.fromNote} forClaude={comment.forClaude} waiting={waiting} />
+      <CommentFromNoteMeta fromNote={comment.fromNote} forClaude={comment.forClaude} waiting={waiting} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(comment.id) : undefined} />
 
       {/* Made in the rendered Markdown preview: the text it is about. */}
       {comment.markdownPreview && !collapsed && (

@@ -21,6 +21,12 @@ export interface NoteActions {
   statuses: ReadonlyMap<string, NoteStatus>;
   /** Go to an annotation (the comment a note's status names). */
   revealAnnotation: (id: string) => void;
+  /**
+   * "Ask Claude" on a comment waiting for the agent's wording: sends just that request to the session's agent
+   * (Ask this session), the review staying open; the agent answers with a `replaces` POST. Absent when the session
+   * has no live agent channel (no session bridge).
+   */
+  askClaude?: (commentId: string) => void;
   /** Every note on the current diff, whatever the group switches say (the chapter lists count them). */
   notes: readonly CodeAnnotation[];
 }

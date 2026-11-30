@@ -30,6 +30,7 @@
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { configStore } from "@plannotator/ui/config";
 import {
   resetStorageBackend,
   setStorageBackend,
@@ -891,10 +892,41 @@ describe.if(hasDom)("review decision control (platform mode)", () => {
     await settle();
 
     expect(submissions.filter((s) => s.endpoint === "pr-action")).toHaveLength(1);
+    // Posting does not end the session: nothing reaches the agent until the reviewer closes it.
+    expect(submissions.filter((s) => s.endpoint === "feedback")).toHaveLength(0);
+    const close = document.querySelector<HTMLButtonElement>('button[aria-label="Close review"]');
+    if (!close) throw new Error("Close did not render after posting");
+    await act(async () => close.click());
+    await settle();
+    await settle();
+    // Close then delivers the posted review's status line, marked as the platform post.
     const status = submissions.filter((s) => s.endpoint === "feedback");
     expect(status).toHaveLength(1);
     expect(status[0]!.platform).toBe(true);
     expect(status[0]!.annotations).toEqual([]);
+    expect(submissions.filter((s) => s.endpoint === "exit")).toHaveLength(0);
+  });
+
+  test("with Close after posting on (the old behaviour), the status post follows the submission at once", async () => {
+    const before = configStore.get("reviewCloseAfterPost");
+    configStore.set("reviewCloseAfterPost", true);
+    try {
+      seedPlatformSession();
+      seededExternalAnnotations = [EXTERNAL_FINDING];
+      await mountReview();
+      await settle();
+      await settle();
+      await act(async () => primaryButton()!.click());
+      await settle();
+      await act(async () => dialogConfirm("Post Comments")!.click());
+      await settle();
+      await settle();
+      const status = submissions.filter((s) => s.endpoint === "feedback");
+      expect(status).toHaveLength(1);
+      expect(status[0]!.platform).toBe(true);
+    } finally {
+      configStore.set("reviewCloseAfterPost", before);
+    }
   });
 
   test("empty-state Request changes… preselects Request changes and posts it", async () => {
@@ -979,8 +1011,12 @@ describe.if(hasDom)("review decision control (platform mode)", () => {
     await pressModEnter();
 
     expect(submissions.filter((s) => s.endpoint === "pr-action")).toHaveLength(1);
-    // The post-success status message is an FYI to the agent session, not a
+    // The session stays open after posting; Close delivers the status message, an FYI to the agent session, not a
     // decision: approved stays false.
+    const close = document.querySelector<HTMLButtonElement>('button[aria-label="Close review"]');
+    await act(async () => close!.click());
+    await settle();
+    await settle();
     const statuses = submissions.filter((s) => s.endpoint === "feedback");
     expect(statuses).toHaveLength(1);
     expect(statuses[0]!.approved).toBe(false);

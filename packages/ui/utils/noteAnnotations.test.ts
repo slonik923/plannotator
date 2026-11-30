@@ -60,6 +60,11 @@ describe('a note\'s status from the comment made of it', () => {
     expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.', forClaude: 'Shorter' })]).get('n')).toEqual({ state: 'waiting', commentId: 'c' });
   });
 
+  test('a comment that went out in a posted review makes the note Posted', () => {
+    const fromNote = { id: 'n', kind: 'risk', text: 'x' };
+    expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.', postedAt: 5 })]).get('n')).toEqual({ state: 'posted', commentId: 'c' });
+  });
+
   test('a plain comment on the same file, lines and side with the same text counts too', () => {
     expect(noteStatuses([note, comment({ text: 'Races with the cache.' })]).get('n')).toEqual({ state: 'in-review', commentId: 'c' });
   });

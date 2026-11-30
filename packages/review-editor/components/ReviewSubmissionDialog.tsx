@@ -49,6 +49,8 @@ export interface SubmissionTarget {
   partial?: PRReviewSubmissionPartial;
   /** The person chose to discard their pending review on GitHub before this one posts (else it is joined and submitted). */
   pendingReview?: 'discard';
+  /** The annotations this target posts (marked posted once it succeeds). */
+  annotationIds?: string[];
 }
 
 /** The person's own unsubmitted review on GitHub for a target PR (GET /api/pr-pending-review). */
@@ -363,6 +365,8 @@ export function buildReviewSubmission(
   const waitingForWording: CodeAnnotation[] = [];
   for (const ann of allAnnotations) {
     if (isNoteAnnotation(ann)) continue;
+    // Already posted (the session stayed open after an earlier post): never posted twice.
+    if (ann.postedAt) continue;
     if (isAwaitingWording(ann)) {
       waitingForWording.push(ann);
       continue;
@@ -446,6 +450,7 @@ export function buildReviewSubmission(
       fileScopedBody,
       fileCount: uniqueFiles.size,
       annotationCount: annotations.length,
+      annotationIds: annotations.map((a) => a.id),
       ...(outsideDiffCount > 0 ? { outsideDiffCount } : {}),
       status: 'pending',
     });

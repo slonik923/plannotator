@@ -386,6 +386,8 @@ export interface CodeAnnotation {
   /** Set by the agent on the final wording of a draft comment (that draft's
    *  id); the UI swaps this annotation in for the draft. */
   replaces?: string;
+  /** When the comment was posted to the PR platform (the session stays open after posting): never posted again. */
+  postedAt?: number;
   /** Display-only, never saved meaning: a note the reviewer hid one by one,
    *  drawn as a compact marker on its line. Set by the host on the diff's copy. */
   noteCollapsed?: boolean;
@@ -522,6 +524,8 @@ export interface DiffAnnotationMetadata {
   fromNote?: CommentFromNote;
   /** The comment's instruction for the agent's wording. */
   forClaude?: string;
+  /** When the comment went out in a posted platform review. */
+  postedAt?: number;
   /** Precomputed clipboard text (location prefix + body + reasoning) so the
    *  inline copy action matches the sidebar/banner — the inline card only has
    *  the projected metadata, not the full annotation. */

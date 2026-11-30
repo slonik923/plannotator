@@ -815,6 +815,8 @@ const REVIEW_PATCH_FIELDS: Record<string, FieldValidator> = {
   author: str,
   severity: oneOf(["important", "nit", "pre_existing"]),
   kind: str,
+  // Set by the review UI when the annotation went out in a posted platform review.
+  postedAt: finiteNumber,
   reasoning: str,
   reviewProfileLabel: str,
   conventionalLabel: str,

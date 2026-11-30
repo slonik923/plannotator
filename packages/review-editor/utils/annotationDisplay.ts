@@ -59,6 +59,7 @@ export function lineAnnotationMetadata(ann: CodeAnnotation): DiffAnnotationMetad
     ...(ann.fromNote ? { fromNote: ann.fromNote } : {}),
     ...(ann.lineEnd > 0 ? { line: ann.lineEnd } : {}),
     ...(ann.forClaude ? { forClaude: ann.forClaude } : {}),
+    ...(ann.postedAt ? { postedAt: ann.postedAt } : {}),
     copyText: ann.text ? commentCopyText(ann) : undefined,
   };
 }
