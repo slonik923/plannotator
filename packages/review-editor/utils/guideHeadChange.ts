@@ -1,5 +1,6 @@
 import { hashPatchHunks } from '@plannotator/core/diff-files';
 import type { GuideWrittenFor } from '@plannotator/core/guide';
+import { samePR } from './guideForPR';
 
 export interface GuideHeadChange {
   /** The commit the guide was written for, and the PR's head now. */
@@ -36,4 +37,24 @@ export function guideHeadChange(
         return patch === undefined || hashPatchHunks(patch) !== hash;
       }).length;
   return { currentSha: currentHeadSha, writtenSha: writtenFor.headSha, changedFiles };
+}
+
+/** Which version of which PR a guide was written for, against the review on screen (the guide's header line). */
+export type GuideVersion =
+  | { kind: 'current'; label?: string; writtenSha: string }
+  | { kind: 'older'; label?: string; change: GuideHeadChange }
+  | { kind: 'other-pr'; label?: string; writtenSha: string };
+
+export function guideVersion(
+  writtenFor: GuideWrittenFor | undefined,
+  current: { prUrl?: string; headSha?: string; files: readonly { path: string; patch: string }[] },
+): GuideVersion | null {
+  if (!writtenFor?.headSha) return null;
+  const label = writtenFor.label;
+  if (writtenFor.prUrl && current.prUrl && !samePR(writtenFor.prUrl, current.prUrl)) {
+    return { kind: 'other-pr', label, writtenSha: writtenFor.headSha };
+  }
+  const change = guideHeadChange(writtenFor, current.headSha, current.files);
+  if (change) return { kind: 'older', label, change };
+  return current.headSha ? { kind: 'current', label, writtenSha: writtenFor.headSha } : null;
 }

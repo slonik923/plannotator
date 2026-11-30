@@ -49,7 +49,7 @@ function GuideRow({
   const [error, setError] = useState<string | null>(null);
   const mismatch = guideMismatchText(entry);
   const meta = [
-    (entry.where ?? 'other') === 'other' ? entry.label : null,
+    entry.where === 'diff' || entry.where === 'target' ? null : entry.label,
     guideProgressText(entry.progress),
   ].filter(Boolean).join(' · ');
   return (
@@ -93,21 +93,25 @@ function GuideRow({
 export function GuidesList({
   guides,
   prMode,
+  stackPrUrls,
   onOpen,
   onRename,
   onDelete,
 }: {
   guides: SavedGuideListEntry[] | null;
   prMode: boolean;
-  onOpen: (savedJobId: string) => void;
+  /** The stack's PR urls, base first: their guides get their own group. */
+  stackPrUrls?: readonly string[];
+  /** Opens a saved guide; `prUrl` is the PR it was written for, which the caller loads first when it is another one. */
+  onOpen: (savedJobId: string, prUrl?: string) => void;
   onRename: (id: string, title: string) => Promise<string | null>;
   onDelete: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const searchable = (guides?.length ?? 0) > GUIDE_SEARCH_THRESHOLD;
   const groups = useMemo(
-    () => groupSavedGuides(guides ?? [], { prMode, query: searchable ? query : '' }),
-    [guides, prMode, query, searchable],
+    () => groupSavedGuides(guides ?? [], { prMode, query: searchable ? query : '', stackPrUrls }),
+    [guides, prMode, query, searchable, stackPrUrls],
   );
   if (guides === null) return null;
 
@@ -145,7 +149,7 @@ export function GuidesList({
                   <GuideRow
                     key={entry.id}
                     entry={entry}
-                    onOpen={() => onOpen(`saved:${entry.id}`)}
+                    onOpen={() => onOpen(`saved:${entry.id}`, entry.prUrl)}
                     onRename={(title) => onRename(entry.id, title)}
                     onDelete={() => onDelete(entry.id)}
                   />

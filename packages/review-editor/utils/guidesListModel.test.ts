@@ -27,6 +27,25 @@ describe('guides list grouping', () => {
     expect(groupSavedGuides([entry('c', 'target', 2)], { prMode: false })[0].label).toBe('This branch');
   });
 
+  test('guides of the other PRs in the stack get their own group, in stack order', () => {
+    const pr = (n: number) => `https://github.com/o/r/pull/${n}`;
+    const groups = groupSavedGuides(
+      [
+        entry('upper', 'other', 9, { prUrl: pr(3) }),
+        entry('base-old', 'other', 1, { prUrl: pr(1) }),
+        entry('base-new', 'other', 2, { prUrl: `${pr(1).toUpperCase()}/` }),
+        entry('elsewhere', 'other', 5, { prUrl: pr(7) }),
+        entry('this', 'diff', 4, { prUrl: pr(2) }),
+      ],
+      { prMode: true, stackPrUrls: [pr(1), pr(3)] },
+    );
+    expect(groups.map((g) => [g.label, g.entries.map((e) => e.id)])).toEqual([
+      ['This diff', ['this']],
+      ['Other PRs in this stack', ['base-new', 'base-old', 'upper']],
+      ['Earlier', ['elsewhere']],
+    ]);
+  });
+
   test('search matches the title or the label and keeps the grouping', () => {
     const list = [entry('a', 'diff', 1, { title: 'Auth rewrite' }), entry('b', 'other', 2, { title: 'Billing', label: 'feature/auth' })];
     const groups = groupSavedGuides(list, { prMode: true, query: ' AUTH ' });

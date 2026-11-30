@@ -22,7 +22,7 @@ import type { GuideProseComment } from '../../reviewDecision';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
 import { filesViewedByTickingSection, sectionsWithAllFilesViewed } from '../../utils/guideReviewedViewed';
-import { guideHeadChange } from '../../utils/guideHeadChange';
+import { guideVersion } from '../../utils/guideHeadChange';
 import { chapterRangesOf } from '../../utils/chapterRanges';
 import { GuideHeadBanner } from './GuideHeadBanner';
 import { resumeFile } from '../../utils/guidesListModel';
@@ -45,7 +45,7 @@ interface GuideScreenProps {
   /** Open a persisted guide from GuideEmptyState's previous-guides list —
    *  receives the `saved:{id}` pseudo job id (#1112). Wired to the same
    *  handler as onOpenFixedGuide; ids are opaque to this screen. */
-  onOpenSavedGuide?: (jobId: string) => void;
+  onOpenSavedGuide?: (jobId: string, prUrl?: string) => void;
   /** Mark files viewed, as the per-file Viewed checkbox does (#1786). Called
    *  when ticking a section "Reviewed" completes every chapter of a file. */
   onMarkFilesViewed?: (paths: string[]) => void;
@@ -495,7 +495,8 @@ function ActiveGuide({
     );
   }
 
-  const headChange = guideHeadChange(guide.writtenFor, state.prMetadata?.headSha, state.files);
+  const version = guideVersion(guide.writtenFor, { prUrl: state.prMetadata?.url, headSha: state.prMetadata?.headSha, files: state.files });
+  const regenerate = guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined;
   const engine = jobs.find((j) => j.id === jobId)?.engine;
   const model = jobs.find((j) => j.id === jobId)?.model;
 
@@ -505,17 +506,19 @@ function ActiveGuide({
     // browser's own scroll anchoring stays out of the guide (it would move the page a second time).
     <div className="w-full [overflow-anchor:none]">
       {failureStrip}
-      {headChange && <GuideHeadBanner change={headChange} />}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
       <ReviewGuideHost globalComments={globalComments} renderProse={renderProse} collapseAll={collapseAll ?? undefined} away={away} chapterFiles={chapterFiles} chapterRanges={chapterRanges}>
         <GuideView
-          guide={guide}
+          // The header's version line says what the guide was written for; it replaces the bare "different
+          // version" note (and carries Regenerate) whenever the guide names its commit.
+          guide={version ? { ...guide, moved: false } : guide}
+          sourceLine={version ? <GuideHeadBanner version={version} onRegenerate={regenerate} /> : undefined}
           reviewed={reviewed}
           onToggleReviewed={handleToggleReviewed}
           engineLabel={engine ? `${REVIEW_ENGINE_LABEL[engine as ReviewEngine] ?? engine}${model ? ` · ${model}` : ''}` : undefined}
           focusedFile={focusedFile}
           onFocusFile={setFocusedFile}
-          onRegenerate={guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined}
+          onRegenerate={regenerate}
           headerActions={<GuideExportButton jobId={jobId} />}
           chapterStepRef={chapterStepRef}
           fitFileHeights

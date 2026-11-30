@@ -29,7 +29,8 @@ export function useAgentsPanelSlots({
   prMode,
   contextKey,
   jobs,
-  onOpenGuide,
+  stackPrUrls,
+  onOpenSavedGuide,
   openDiffFile,
   navigateToAnnotation,
 }: {
@@ -37,7 +38,8 @@ export function useAgentsPanelSlots({
   prMode: boolean;
   contextKey: string;
   jobs: AgentJobInfo[];
-  onOpenGuide: (jobId: string) => void;
+  stackPrUrls?: readonly string[];
+  onOpenSavedGuide: (jobId: string, prUrl?: string) => void;
   openDiffFile: (filePath: string) => void;
   navigateToAnnotation: (id: string | null) => void;
 }) {
@@ -55,12 +57,13 @@ export function useAgentsPanelSlots({
       <GuidesList
         guides={saved.guides}
         prMode={prMode}
-        onOpen={onOpenGuide}
+        stackPrUrls={stackPrUrls}
+        onOpen={onOpenSavedGuide}
         onRename={saved.rename}
         onDelete={saved.remove}
       />
     ),
-    [saved.guides, saved.rename, saved.remove, prMode, onOpenGuide],
+    [saved.guides, saved.rename, saved.remove, prMode, stackPrUrls, onOpenSavedGuide],
   );
   return useMemo(
     () => ({ agentsGuides: renderGuides, onOpenFinding }),
