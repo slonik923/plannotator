@@ -2,6 +2,8 @@ import React from 'react';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
 
 const HEADING = /^#{1,6} (.*)$/;
+/** A bullet that opens with the guide's "Check:" label: drawn as the artifact's check line. */
+const CHECK_BULLET = /^\*{0,2}Check:\*{0,2}\s+/i;
 
 /**
  * Renders a block of markdown-ish prose (paragraphs, `#` to `######` headings, `- `/`* `
@@ -84,7 +86,7 @@ export function renderMarkdownProse(
           <span className="font-semibold text-[10px] uppercase tracking-wider block mb-0.5 opacity-70">
             {calloutLabel[type]}
           </span>
-          <span className="leading-relaxed">{inline(calloutLines.join(' '))}</span>
+          <span className="leading-[1.58]">{inline(calloutLines.join(' '))}</span>
         </div>
       );
       i = j;
@@ -116,8 +118,13 @@ export function renderMarkdownProse(
       }
       nodes.push(
         <ul key={key++} className="my-1.5 space-y-0.5 pl-4">
-          {bullets.map((b, bi) => (
-            <li key={bi} className={`text-[13px] ${bodyText} list-disc leading-relaxed [overflow-wrap:anywhere]`}>
+          {bullets.map((b, bi) => CHECK_BULLET.test(b) ? (
+            <li key={bi} data-guide-check="" className="-ml-4 list-none border-l-2 border-destructive pl-2.5 font-sans text-[13px] leading-[1.55] text-foreground [overflow-wrap:anywhere]">
+              <b className="mr-1.5 font-sans text-[10.5px] font-semibold uppercase tracking-[0.03em] text-destructive">Check</b>
+              {inline(b.replace(CHECK_BULLET, ''))}
+            </li>
+          ) : (
+            <li key={bi} className={`text-[13px] ${bodyText} list-disc leading-[1.58] [overflow-wrap:anywhere]`}>
               {inline(b)}
             </li>
           ))}
@@ -142,7 +149,7 @@ export function renderMarkdownProse(
       j++;
     }
     nodes.push(
-      <p key={key++} className={`text-[13px] ${bodyText} leading-relaxed [overflow-wrap:anywhere]`}>
+      <p key={key++} className={`text-[13px] ${bodyText} leading-[1.58] [overflow-wrap:anywhere]`}>
         {inline(paraLines.join(' '))}
       </p>
     );

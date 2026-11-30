@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { CodeAnnotation } from '@plannotator/ui/types';
 import { configStore } from '@plannotator/ui/config';
-import { GuideChapterNotes, groupChapterNotes } from './GuideChapterNotes';
+import { GuideChapterNotes, groupChapterNotes, usedByVerdict } from './GuideChapterNotes';
 
 const ann = (over: Partial<CodeAnnotation> & Pick<CodeAnnotation, 'id' | 'type' | 'filePath'>): CodeAnnotation => ({
   scope: 'line', lineStart: 1, lineEnd: 1, side: 'new', createdAt: 1, text: over.id, ...over,
@@ -86,9 +86,10 @@ describe.skipIf(!hasDom)('the chapter notes list', () => {
     expect(usedBy.textContent).toContain('Used by');
     expect(notes.querySelector('[data-guide-chapter-note="used-a"]')).toBeNull();
     expect(usedBy.querySelector('[data-guide-chapter-note="used-a"]')).not.toBeNull();
-    expect(notes.querySelector('[data-guide-chapter-notes-kind="risk"]')!.textContent).toContain('Risk2');
+    expect(notes.querySelectorAll('[data-guide-note-kind]')).toHaveLength(4);
+    expect(notes.querySelector('[data-guide-chapter-note="risk-a"] [data-guide-note-kind]')!.textContent).toBe('Risk');
     const item = el.querySelector<HTMLButtonElement>('[data-guide-chapter-note="risk-a"]')!;
-    expect(item.textContent).toContain('src/a.ts:9');
+    expect(item.getAttribute('title')).toBe('src/a.ts:9');
     expect(item.textContent).toContain('Races with the cache.');
     expect(item.textContent).not.toContain('More detail.');
     expect(el.querySelector('[data-guide-chapter-note="other-chapter"]')).toBeNull();
@@ -113,5 +114,16 @@ describe.skipIf(!hasDom)('the chapter notes list', () => {
     await act(async () => toggle('notes').click());
     expect(configStore.get('reviewShowNotes')).toBe(false);
     expect(el.querySelector('[data-guide-chapter-note="risk-a"]')).toBeNull();
+  });
+});
+
+describe('a used-by note states a verdict in its words', () => {
+  test('code, later PR, tests only, own file, none', () => {
+    expect(usedByVerdict('`a` — this PR: B.tsx; tests B.test.tsx.')).toBe('code');
+    expect(usedByVerdict('`a` — this PR: tests B.test.tsx.')).toBe('tests');
+    expect(usedByVerdict('`a` — used in a later PR: C.tsx.')).toBe('later');
+    expect(usedByVerdict('`a` — only in its own file.')).toBe('self');
+    expect(usedByVerdict('`a` — no callers.')).toBe('none');
+    expect(usedByVerdict('Called by the worker.')).toBeUndefined();
   });
 });

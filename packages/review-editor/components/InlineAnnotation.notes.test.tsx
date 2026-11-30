@@ -82,12 +82,12 @@ describe.skipIf(!hasDom)('a note in the diff', () => {
     expect(el.textContent).not.toContain('pr-guide');
     const labels = [...el.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.getAttribute('title') ?? b.textContent);
     expect(labels.some((l) => /edit|delete/i.test(l ?? ''))).toBe(false);
-    // Comment sits in the card's footer row (the row comments' Edit/Delete use), × stays at the top.
-    const card = el.querySelector('.review-comment')!;
+    // Comment and × float over the card's top right (shown on hover), so they take no row of their own.
     const comment = el.querySelector<HTMLButtonElement>('[data-note-comment]')!;
-    expect(card.lastElementChild!.contains(comment)).toBe(true);
-    expect(card.firstElementChild!.contains(el.querySelector('[data-note-hide]'))).toBe(true);
-    expect(card.firstElementChild!.contains(comment)).toBe(false);
+    const floating = el.querySelector('[data-note-actions]')!;
+    expect(floating.contains(comment)).toBe(true);
+    expect(floating.contains(el.querySelector('[data-note-hide]'))).toBe(true);
+    expect(floating.className).toContain('absolute');
     await act(async () => comment.click());
     expect(edits).toEqual(['note-1']); // the diff view routes a note's edit to the comment box
     await act(async () => el.querySelector<HTMLButtonElement>('[data-note-hide]')!.click());

@@ -9,45 +9,49 @@ export const GUIDE_ATTENTION_LABELS: Record<GuideAttentionLevel, string> = {
   skim: 'Skim',
 };
 
-// The same approach as code review's note kind badges: the theme's own text over a faint tint with a solid edge, so
-// the words read wherever the theme's text does. Colours fall back to fixed values where a host has no note tokens.
-const RED = 'var(--note-risk, oklch(0.64 0.20 25))';
-const GREY = 'var(--note-other, oklch(0.62 0.01 260))';
+const CHIP_CLASS: Record<GuideAttentionLevel, string> = {
+  high: 'bg-destructive/10 text-destructive',
+  normal: 'bg-muted text-muted-foreground',
+  skim: 'border border-dashed border-border text-muted-foreground',
+};
 
-function chipStyle(level: GuideAttentionLevel): React.CSSProperties {
-  if (level === 'high') {
-    return { background: `color-mix(in oklab, ${RED} 10%, transparent)`, boxShadow: `inset 3px 0 0 ${RED}, inset 0 0 0 1px color-mix(in oklab, ${RED} 45%, transparent)` };
-  }
-  if (level === 'normal') {
-    return { background: `color-mix(in oklab, ${GREY} 8%, transparent)`, boxShadow: `inset 3px 0 0 ${GREY}, inset 0 0 0 1px color-mix(in oklab, ${GREY} 40%, transparent)` };
-  }
-  return { border: `1px dashed color-mix(in oklab, ${GREY} 70%, transparent)` };
-}
-
-/** "Look closely" / "Read" / "Skim": a chapter's attention as a small chip. */
+/** "Look closely" / "Read" / "Skim": a chapter's attention as a filled, uppercase label (skim: dashed, no fill). */
 export const GuideAttentionChip: React.FC<{ level: GuideAttentionLevel; className?: string }> = ({ level, className = '' }) => (
   <span
     data-guide-attention={level}
-    style={chipStyle(level)}
-    className={`inline-flex flex-none items-center whitespace-nowrap rounded py-px text-[10.5px] font-medium leading-tight ${
-      level === 'skim' ? 'px-1.5 text-muted-foreground' : 'pl-2 pr-1.5 text-foreground'
-    } ${className}`}
+    className={`inline-flex flex-none items-center whitespace-nowrap rounded px-[7px] py-px font-sans text-[10.5px] font-semibold uppercase leading-[1.6] tracking-[0.03em] ${CHIP_CLASS[level]} ${className}`}
   >
     {GUIDE_ATTENTION_LABELS[level]}
   </span>
 );
 
-/** The chip and the author's reason, as a small card at the top of a chapter. */
+/** The label and the author's reason as plain muted text, no box, at the top of a chapter. */
 export const GuideAttentionCard: React.FC<{ attention: GuideSectionAttention }> = ({ attention }) => (
-  <div
-    data-guide-attention-card={attention.level}
-    className={`flex items-start gap-2 rounded-md border px-2.5 py-1.5 text-[12px] leading-snug ${
-      attention.level === 'high' ? 'border-border/60 bg-muted/30' : 'border-border/40'
-    }`}
-  >
-    <GuideAttentionChip level={attention.level} className="mt-px" />
-    {attention.reason && (
-      <span className={attention.level === 'skim' ? 'text-muted-foreground' : 'text-foreground/80'}>{renderInlineMarkdown(attention.reason)}</span>
-    )}
+  <div data-guide-attention-card={attention.level} className="flex items-baseline gap-2 font-sans text-[13px] leading-[1.55] text-muted-foreground">
+    <GuideAttentionChip level={attention.level} />
+    {attention.reason && <span className="min-w-0">{renderInlineMarkdown(attention.reason)}</span>}
   </div>
 );
+
+/**
+ * A chapter's number as a step: a destructive border when it needs a close look, a soft primary fill with a tick once
+ * reviewed, solid primary for the chapter being read.
+ */
+export const GuideStepBadge: React.FC<{ number: number; total?: number; level?: GuideAttentionLevel; reviewed?: boolean; current?: boolean }> = ({ number, total, level, reviewed = false, current = false }) => {
+  const tone = current
+    ? 'border-primary bg-primary text-primary-foreground'
+    : reviewed
+      ? 'border-primary/10 bg-primary/10 text-primary'
+      : level === 'high'
+        ? 'border-destructive bg-card text-destructive'
+        : 'border-border bg-card text-muted-foreground';
+  return (
+    <span
+      data-guide-step={current ? 'current' : reviewed ? 'done' : level === 'high' ? 'high' : ''}
+      className={`inline-flex h-[22px] min-w-[26px] flex-none items-center justify-center gap-0.5 rounded-md border px-1.5 font-mono text-[11px] font-medium tabular-nums ${tone}`}
+    >
+      {reviewed && !current && <span aria-hidden="true">{'\u2713'}</span>}
+      {total !== undefined ? `${number}/${total}` : String(number)}
+    </span>
+  );
+};

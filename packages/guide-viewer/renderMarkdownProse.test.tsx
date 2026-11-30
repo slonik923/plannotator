@@ -78,3 +78,14 @@ describe("renderMarkdownProse", () => {
     }
   });
 });
+
+describe("renderMarkdownProse check lines", () => {
+  it("a bullet that opens with Check: is a check line, labelled CHECK with the label's words dropped; others stay bullets", () => {
+    const nodes = renderMarkdownProse("- **Check:** divides held slices by 100%.\n- A plain bullet.");
+    const list = nodes[0] as unknown as { props: { children: Array<{ props: Record<string, unknown> }> } };
+    const [check, plain] = list.props.children;
+    expect("data-guide-check" in check.props).toBe(true);
+    expect(textOf(check)).toBe("Checkdivides held slices by 100%.");
+    expect("data-guide-check" in plain.props).toBe(false);
+  });
+});
