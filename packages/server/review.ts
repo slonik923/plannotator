@@ -492,7 +492,18 @@ export async function startReviewServer(
   });
   let draftKey = contentHash(options.rawPatch);
   const editorAnnotations = createEditorAnnotationHandler();
-  const externalAnnotations = createExternalAnnotationHandler("review");
+  // Posted annotations (an agent's notes) are kept on disk per review target and come back after a restart: keyed
+  // like the drafts, by the PR (its own diff scope's key, so a scope switch keeps them) or the local target.
+  const externalAnnotations = createExternalAnnotationHandler("review", {
+    persist: {
+      key: () => {
+        if (isPRMode && prMetadata) return prDraftTargetKey(prMetadata, "layer");
+        const keys = currentDraftKeys();
+        return keys.targetKey ?? keys.patchKey;
+      },
+      patch: () => currentPatch,
+    },
+  });
 
   const guide = createGuideSession();
   // Durable guide persistence (#1112): autosaves validated guides to

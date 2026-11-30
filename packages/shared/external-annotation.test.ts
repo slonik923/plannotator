@@ -207,3 +207,16 @@ describe("replaces — the agent's wording of a waiting draft", () => {
     }
   });
 });
+
+describe("review annotations have stable ids", () => {
+  test("the same annotation gets the same id; a different text, kind or line a different one", () => {
+    const body = { source: "pr-guide", type: "note", kind: "risk", filePath: "src/a.ts", lineStart: 2, lineEnd: 2, text: "Races." };
+    const [a] = ok(body);
+    const [b] = ok(body);
+    expect(a.id).toBe(b.id);
+    expect(a.id).toMatch(/^ext-[0-9a-f]{16}$/);
+    expect(ok({ ...body, text: "Other." })[0].id).not.toBe(a.id);
+    expect(ok({ ...body, kind: "why" })[0].id).not.toBe(a.id);
+    expect(ok({ ...body, lineStart: 3, lineEnd: 3 })[0].id).not.toBe(a.id);
+  });
+});

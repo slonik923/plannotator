@@ -20,6 +20,7 @@ import {
 	type ExternalAnnotationEvent,
 } from "../generated/external-annotation.ts";
 import { json, parseBody } from "./helpers.ts";
+import { attachExternalAnnotationPersistence } from "../generated/external-annotation-persist.ts";
 
 // ---------------------------------------------------------------------------
 // Route prefix
@@ -32,7 +33,13 @@ const STREAM = `${BASE}/stream`;
 // Factory
 // ---------------------------------------------------------------------------
 
-export function createExternalAnnotationHandler(mode: "plan" | "review") {
+export function createExternalAnnotationHandler(
+	mode: "plan" | "review",
+	options?: {
+		/** Code review: keep the annotations on disk per review target, as the Bun server does. */
+		persist?: { key: () => string | null; patch: () => string | undefined };
+	},
+) {
 	const store = createAnnotationStore<StorableAnnotation>();
 	const subscribers = new Set<ServerResponse>();
 	const transform = mode === "plan" ? transformPlanInput : transformReviewInput;
@@ -51,6 +58,10 @@ export function createExternalAnnotationHandler(mode: "plan" | "review") {
 
 	// Wire store mutations → SSE broadcast
 	store.onMutation(broadcast);
+
+	const persistence = options?.persist
+		? attachExternalAnnotationPersistence(store as never, options.persist)
+		: null;
 
 	return {
 		/** Send an event that is not a store mutation (session-closed) to every open stream. */
@@ -75,10 +86,12 @@ export function createExternalAnnotationHandler(mode: "plan" | "review") {
 
 		/** Push annotations directly into the store (bypasses HTTP, reuses same validation). */
 		addAnnotations(body: unknown): { ids: string[] } | { error: string } {
+			persistence?.sync();
 			const parsed = transform(body);
 			if ("error" in parsed) return { error: parsed.error };
-			const created = store.add(parsed.annotations);
-			return { ids: created.map((a: { id: string }) => a.id) };
+			// A repeated POST names annotations the store already holds: their ids, nothing added.
+			store.add(parsed.annotations);
+			return { ids: parsed.annotations.map((a: { id: string }) => a.id) };
 		},
 
 		async handle(
@@ -86,6 +99,7 @@ export function createExternalAnnotationHandler(mode: "plan" | "review") {
 			res: ServerResponse,
 			url: URL,
 		): Promise<boolean> {
+			if (url.pathname === STREAM || url.pathname === BASE) persistence?.sync();
 			// --- SSE stream ---
 			if (url.pathname === STREAM && req.method === "GET") {
 				res.writeHead(200, {
@@ -155,8 +169,9 @@ export function createExternalAnnotationHandler(mode: "plan" | "review") {
 						return true;
 					}
 
-					const created = store.add(parsed.annotations);
-					json(res, { ids: created.map((a: StorableAnnotation) => a.id) }, 201);
+					// A repeated POST names annotations the store already holds: their ids, nothing added.
+					store.add(parsed.annotations);
+					json(res, { ids: parsed.annotations.map((a: StorableAnnotation) => a.id) }, 201);
 				} catch {
 					json(res, { error: "Invalid JSON" }, 400);
 				}

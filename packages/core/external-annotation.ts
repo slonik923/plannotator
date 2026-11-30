@@ -422,7 +422,19 @@ export function transformReviewInput(
     }
 
     annotations.push({
-      id: crypto.randomUUID(),
+      // Stable: the same annotation posted again (an agent re-running on a
+      // restarted session) gets the same id, so the store keeps one copy and
+      // ids kept elsewhere (a draft's hidden notes) stay valid.
+      id: stableReviewAnnotationId({
+        source,
+        filePath,
+        side,
+        lineStart,
+        lineEnd,
+        type,
+        kind: typeof obj.kind === "string" ? obj.kind : undefined,
+        text: typeof obj.text === "string" ? obj.text : typeof obj.suggestedCode === "string" ? obj.suggestedCode : undefined,
+      }),
       type,
       scope,
       filePath,
@@ -458,6 +470,47 @@ export function transformReviewInput(
   return { annotations };
 }
 
+/** FNV-1a over a string, 32-bit, from a seed. */
+function fnv1a(text: string, seed: number): number {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h >>> 0;
+}
+
+/**
+ * A review annotation's id from what it says and where: its source, file,
+ * side, lines, type, kind and text. The same annotation always gets the same
+ * id (in every runtime and in the browser), so a repeated POST adds nothing
+ * and an id kept across a restart (a hidden note) still names it.
+ */
+export function stableReviewAnnotationId(fields: {
+  source?: string;
+  filePath: string;
+  side: string;
+  lineStart: number;
+  lineEnd: number;
+  type?: string;
+  kind?: string;
+  text?: string;
+}): string {
+  const key = JSON.stringify([
+    fields.source ?? "",
+    fields.filePath,
+    fields.side,
+    fields.lineStart,
+    fields.lineEnd,
+    fields.type ?? "comment",
+    fields.kind ?? "",
+    fields.text ?? "",
+  ]);
+  const a = fnv1a(key, 0x811c9dc5).toString(16).padStart(8, "0");
+  const b = fnv1a(key, 0x01000193 ^ 0x5bd1e995).toString(16).padStart(8, "0");
+  return `ext-${a}${b}`;
+}
+
 // ---------------------------------------------------------------------------
 // Annotation Store (generic)
 // ---------------------------------------------------------------------------
@@ -465,7 +518,7 @@ export function transformReviewInput(
 type MutationListener<T> = (event: ExternalAnnotationEvent<T>) => void;
 
 export interface AnnotationStore<T extends StorableAnnotation> {
-  /** Add fully-formed annotations. Returns the added annotations. */
+  /** Add fully-formed annotations, skipping ids already held. Returns the ones added. */
   add(items: T[]): T[];
   /** Remove an annotation by ID. Returns true if found. */
   remove(id: string): boolean;
@@ -512,14 +565,23 @@ export function createAnnotationStore<T extends StorableAnnotation>(): Annotatio
 
   return {
     add(items) {
-      if (items.length > 0) {
-        for (const item of items) {
+      // An id the store already holds (a repeated POST of a stable-id review
+      // annotation, or a reload of persisted ones) is not added again.
+      const held = new Set(annotations.map((a) => a.id));
+      const fresh: T[] = [];
+      for (const item of items) {
+        if (held.has(item.id)) continue;
+        held.add(item.id);
+        fresh.push(item);
+      }
+      if (fresh.length > 0) {
+        for (const item of fresh) {
           annotations.push(item);
         }
         version++;
-        emit({ type: "add", annotations: items });
+        emit({ type: "add", annotations: fresh });
       }
-      return items;
+      return fresh;
     },
 
     remove(id) {

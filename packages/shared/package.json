@@ -51,6 +51,7 @@
     "./project": "./project.ts",
     "./storage": "./storage.ts",
     "./draft": "./draft.ts",
+    "./external-annotation-persist": "./external-annotation-persist.ts",
     "./review-draft": "./review-draft.ts",
     "./annotate-draft": "./annotate-draft.ts",
     "./annotate-history": "./annotate-history.ts",

@@ -22,6 +22,7 @@ import {
   type StorableAnnotation,
   type ExternalAnnotationEvent,
 } from "@plannotator/shared/external-annotation";
+import { attachExternalAnnotationPersistence } from "@plannotator/shared/external-annotation-persist";
 
 export type { ExternalAnnotationEvent } from "@plannotator/shared/external-annotation";
 
@@ -66,6 +67,13 @@ const STREAM = `${BASE}/stream`;
 
 export function createExternalAnnotationHandler(
   mode: "plan" | "review",
+  options?: {
+    /**
+     * Code review: keep the annotations on disk per review target (the drafts' target key, null for none) and load
+     * them back on start and on a target switch, re-anchored against the diff on screen (`patch`).
+     */
+    persist?: { key: () => string | null; patch: () => string | undefined };
+  },
 ): ExternalAnnotationHandler {
   const store: AnnotationStore<StorableAnnotation> = createAnnotationStore();
   const subscribers = new Set<ReadableStreamDefaultController>();
@@ -87,6 +95,10 @@ export function createExternalAnnotationHandler(
   // Wire store mutations → SSE broadcast
   store.onMutation(broadcast);
 
+  const persistence = options?.persist
+    ? attachExternalAnnotationPersistence(store as never, options.persist)
+    : null;
+
   // null until a host says (only the CLI's code review does): no stream hears it then.
   let agentGone: boolean | null = null;
 
@@ -102,10 +114,12 @@ export function createExternalAnnotationHandler(
     openStreams: () => subscribers.size,
 
     addAnnotations(body: unknown): { ids: string[] } | { error: string } {
+      persistence?.sync();
       const parsed = transform(body);
       if ("error" in parsed) return { error: parsed.error };
-      const created = store.add(parsed.annotations);
-      return { ids: created.map((a) => a.id) };
+      // A repeated POST names annotations the store already holds: their ids, nothing added.
+      store.add(parsed.annotations);
+      return { ids: parsed.annotations.map((a) => a.id) };
     },
 
     async handle(
@@ -113,6 +127,7 @@ export function createExternalAnnotationHandler(
       url: URL,
       options?: { disableIdleTimeout?: () => void },
     ): Promise<Response | null> {
+      if (url.pathname === STREAM || url.pathname === BASE) persistence?.sync();
       // --- SSE stream ---
       if (url.pathname === STREAM && req.method === "GET") {
         options?.disableIdleTimeout?.();
@@ -187,9 +202,10 @@ export function createExternalAnnotationHandler(
             return Response.json({ error: parsed.error }, { status: 400 });
           }
 
-          const created = store.add(parsed.annotations);
+          // A repeated POST names annotations the store already holds: their ids, nothing added.
+          store.add(parsed.annotations);
           return Response.json(
-            { ids: created.map((a) => a.id) },
+            { ids: parsed.annotations.map((a) => a.id) },
             { status: 201 },
           );
         } catch {

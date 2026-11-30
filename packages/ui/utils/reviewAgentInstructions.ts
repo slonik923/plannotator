@@ -200,7 +200,8 @@ This is why \`source\` matters. Pick a stable identifier and stick with it.
 
 ## Notes
 - The diff can change underneath you. If the user switches diff type, base branch, or PR, refetch \`/api/diff\` — your prior line numbers may no longer match.
-- No idempotency. Posting the same annotation twice creates two entries.
+- Posting is idempotent: an annotation with the same \`source\`, file, side, lines, \`type\`, \`kind\` and text gets the same id, and posting it again adds nothing (the response names the existing id). Change any of those and it is a new annotation.
+- Your annotations are kept with the review: they come back by themselves when the session restarts, so there is no need to post them again (doing so is harmless).
 - This API is local to the user's machine. Treat it as a UI surface, not a public service.
 `;
 }

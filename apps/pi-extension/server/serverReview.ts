@@ -563,7 +563,18 @@ export async function startReviewServer(options: {
 			? { display: basename(workspace.root), branch: "Workspace" }
 		: getRepoInfo(options.gitContext?.cwd);
 	const editorAnnotations = createEditorAnnotationHandler();
-	const externalAnnotations = createExternalAnnotationHandler("review");
+	// Posted annotations (an agent's notes) are kept on disk per review target and come back after a restart, as in
+	// the Bun server.
+	const externalAnnotations = createExternalAnnotationHandler("review", {
+		persist: {
+			key: () => {
+				if (isPRMode && prMeta) return prDraftTargetKey(prMeta, "layer");
+				const keys = currentDraftKeys();
+				return keys.targetKey ?? keys.patchKey;
+			},
+			patch: () => currentPatch,
+		},
+	});
 
 	let currentPatch = options.rawPatch;
 	let currentFileIdentities = options.initialFileIdentities;

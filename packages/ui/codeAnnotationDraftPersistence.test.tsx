@@ -24,6 +24,7 @@ import { useCodeAnnotationDraft } from './hooks/useCodeAnnotationDraft';
 import { localReviewDraftTransport } from '../review-editor/utils/localReviewDraft';
 import { resetDraftTransport, setDraftTransport } from './hooks/useAnnotationDraft';
 import type { CodeAnnotation } from './types';
+import { stableReviewAnnotationId } from '@plannotator/core/external-annotation';
 import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders } from '../shared/draft';
 
 const hasDom = typeof document !== 'undefined';
@@ -863,6 +864,99 @@ describe('notes hidden one by one', () => {
       await s.rerender(options({ hiddenNoteIds: new Set() }));
       await tick(DEBOUNCE_WAIT_MS);
       expect(loadDraft(DRAFT_KEY)).toBeNull();
+    } finally { await s.unmount(); }
+  });
+});
+
+describe('the draft offers only the reviewer\'s own work', () => {
+  const mine = { ...ANNOTATION, id: 'mine-1', text: 'my comment' } as unknown as CodeAnnotation;
+  const fromNote = { ...ANNOTATION, id: 'mine-2', source: 'claude-code', text: 'worded', fromNote: { id: 'n', text: 'x' } } as unknown as CodeAnnotation;
+  const posted = (id: string, text: string) => ({
+    id, source: 'pr-guide', type: 'note', kind: 'risk', filePath: 'src/index.ts', lineStart: 10, lineEnd: 10, side: 'new', text, createdAt: 1,
+  }) as unknown as CodeAnnotation;
+
+  test.skipIf(!hasDom)('posted notes in an old draft are not counted, restored or saved again; own comments are', async () => {
+    saveDraft(DRAFT_KEY, { codeAnnotations: [posted('rand-1', 'Races.'), posted('rand-2', 'Why.'), mine, fromNote], ts: Date.now() });
+    const s = await mountSession(options());
+    try {
+      expect(s.result.current!.draftBanner?.count).toBe(2);
+      let restored: CodeAnnotation[] = [];
+      await act(async () => { restored = s.result.current!.restoreDraft().annotations; });
+      expect(restored.map((a) => a.id)).toEqual(['mine-1', 'mine-2']);
+      // The session then holds the server's notes too; the draft keeps only the reviewer's work.
+      await s.rerender(options({ annotations: [...restored, posted('ext-aaaa', 'Races.')] }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect((loadDraft(DRAFT_KEY) as { codeAnnotations: { id: string }[] }).codeAnnotations.map((a) => a.id)).toEqual(['mine-1', 'mine-2']);
+    } finally { await s.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('a draft of posted notes only asks nothing', async () => {
+    saveDraft(DRAFT_KEY, { codeAnnotations: [posted('rand-1', 'Races.')], ts: Date.now() });
+    const s = await mountSession(options());
+    try {
+      expect(s.result.current!.draftBanner).toBeNull();
+    } finally { await s.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('hidden notes of an old draft keep naming the same notes, by their stable ids', async () => {
+    const note = posted('rand-1', 'Races.');
+    saveDraft(DRAFT_KEY, { codeAnnotations: [note], hiddenNoteIds: ['rand-1', 'ext-0011223344556677'], ts: Date.now() });
+    const loaded: string[][] = [];
+    const s = await mountSession(options({ onHiddenNoteIdsLoaded: (ids) => loaded.push(ids) }));
+    try {
+      const stable = stableReviewAnnotationId({ source: 'pr-guide', filePath: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, type: 'note', kind: 'risk', text: 'Races.' });
+      expect(loaded).toEqual([[stable, 'ext-0011223344556677']]);
+    } finally { await s.unmount(); }
+  });
+});
+
+describe('an unanswered draft is never cut down by a save (regression)', () => {
+  const own = Array.from({ length: 9 }, (_, i) => ({ ...ANNOTATION, id: `own-${i}`, text: `mine ${i}` }) as unknown as CodeAnnotation);
+  const note = (i: number) => ({
+    id: `rand-${i}`, source: 'pr-guide', type: 'note', kind: 'risk', filePath: 'src/index.ts', lineStart: i + 1, lineEnd: i + 1, side: 'new', text: `note ${i}`, createdAt: 1,
+  }) as unknown as CodeAnnotation;
+  const oldCopies = Array.from({ length: 75 }, (_, i) => note(i));
+  const fromServer = oldCopies.map((n) => ({ ...n, id: stableReviewAnnotationId({ source: 'pr-guide', filePath: n.filePath, side: n.side, lineStart: n.lineStart, lineEnd: n.lineEnd, type: 'note', kind: 'risk', text: n.text }) })) as CodeAnnotation[];
+
+  test.skipIf(!hasDom)('page load, hidden notes applied, notes arrive, autosave runs, no answer, reload: all 9 comments still offered', async () => {
+    saveDraft(DRAFT_KEY, { codeAnnotations: [...oldCopies, ...own], hiddenNoteIds: ['rand-3'], draftGeneration: 58, ts: Date.now() });
+
+    // First page load: the host applies the hidden ids the draft carried and the server's notes arrive.
+    let hidden = new Set<string>();
+    const s = await mountSession(options({ onHiddenNoteIdsLoaded: (ids) => { hidden = new Set(ids); } }));
+    try {
+      expect(s.result.current!.draftBanner?.count).toBe(9);
+      await s.rerender(options({ annotations: fromServer, hiddenNoteIds: hidden }));
+      await tick(DEBOUNCE_WAIT_MS);
+      const stored = loadDraft(DRAFT_KEY) as { codeAnnotations: { id: string }[] };
+      expect(stored.codeAnnotations.map((a) => a.id).sort()).toEqual(own.map((a) => a.id).sort());
+    } finally { await s.unmount(); }
+
+    // A second tab, then a reload: nothing was answered, nothing is lost.
+    const tab = await mountSession(options({ onHiddenNoteIdsLoaded: (ids) => { hidden = new Set(ids); } }));
+    try {
+      await tab.rerender(options({ annotations: fromServer, hiddenNoteIds: hidden }));
+      await tick(DEBOUNCE_WAIT_MS);
+    } finally { await tab.unmount(); }
+
+    const reload = await mountSession(options());
+    try {
+      expect(reload.result.current!.draftBanner?.count).toBe(9);
+      let restored: CodeAnnotation[] = [];
+      await act(async () => { restored = reload.result.current!.restoreDraft().annotations; });
+      expect(restored.map((a) => a.id).sort()).toEqual(own.map((a) => a.id).sort());
+    } finally { await reload.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('only an explicit Dismiss discards the comments', async () => {
+    saveDraft(DRAFT_KEY, { codeAnnotations: own, hiddenNoteIds: ['rand-3'], ts: Date.now() });
+    const s = await mountSession(options({ hiddenNoteIds: new Set(['rand-3']) }));
+    try {
+      await act(async () => { s.result.current!.dismissDraft(); });
+      await tick(DEBOUNCE_WAIT_MS);
+      const stored = loadDraft(DRAFT_KEY) as { codeAnnotations?: unknown[]; hiddenNoteIds?: string[] } | null;
+      expect(stored?.codeAnnotations ?? []).toEqual([]);
+      expect(stored?.hiddenNoteIds).toEqual(['rand-3']);
     } finally { await s.unmount(); }
   });
 });

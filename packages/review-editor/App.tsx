@@ -6850,11 +6850,12 @@ const ReviewApp: React.FC = () => {
               onClose={dismissDraft}
               onConfirm={handleRestoreDraft}
               title="Draft Recovered"
+              // Only the reviewer's own work is offered: posted notes come back from the server by themselves.
               message={draftBanner ? (() => {
                 const parts: string[] = [];
-                if (draftBanner.count > 0) parts.push(`${draftBanner.count} annotation${draftBanner.count !== 1 ? 's' : ''}`);
+                if (draftBanner.count > 0) parts.push(`${draftBanner.count} of your comment${draftBanner.count !== 1 ? 's' : ''}`);
                 if (draftBanner.viewedCount > 0) parts.push(`${draftBanner.viewedCount} viewed file${draftBanner.viewedCount !== 1 ? 's' : ''}`);
-                return `Found ${parts.join(' and ')} from ${draftBanner.timeAgo}. Would you like to restore them?`;
+                return `Restore ${parts.join(' and ')} from ${draftBanner.timeAgo}?`;
               })() : ''}
               confirmText="Restore"
               cancelText="Dismiss"
