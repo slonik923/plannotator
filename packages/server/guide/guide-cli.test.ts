@@ -186,6 +186,21 @@ describe("plannotator guide", () => {
     expect(html.stderr).toContain("sections[0].diagram");
   });
 
+  test("export --guide keeps a chapter's attention (format version 6) and refuses a bad level", async () => {
+    writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
+    const attention = { level: "high", reason: "The refresh guard moved." };
+    writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, sections: [{ ...AUTHORED.sections[0], attention }] }));
+    const res = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch", "--out", "-"], {}, workDir);
+    expect(res.code).toBe(0);
+    const snap = embeddedSnapshot(res.stdout!);
+    expect(snap.version).toBe(6);
+    expect(snap.guide.sections[0].attention).toEqual(attention);
+    writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, sections: [{ ...AUTHORED.sections[0], attention: { level: "urgent" } }] }));
+    const bad = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
+    expect(bad.code).toBe(1);
+    expect(bad.stderr).toContain("sections[0].attention");
+  });
+
   test("export --guide fails with actionable errors: unknown files (listing the patch's files), duplicates, bad shape, empty patch, usage", async () => {
     writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
     const write = (g: unknown) => writeFileSync(join(workDir, "guide.json"), JSON.stringify(g));

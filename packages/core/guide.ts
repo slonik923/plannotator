@@ -50,6 +50,22 @@ export interface GuideSection {
    *  shape as an overview's (snapshot format version 5, written only when a
    *  chapter has one). Readers that cannot draw it show the chapter as before. */
   diagram?: GuideOverviewDiagram;
+  /** Optional: how closely to read this chapter (snapshot format version 6,
+   *  written only when a chapter has it). Readers that do not know it show the
+   *  chapter as before. */
+  attention?: GuideSectionAttention;
+}
+
+/** How closely the author asks the reviewer to read a chapter. */
+export type GuideAttentionLevel = 'high' | 'normal' | 'skim';
+
+export const GUIDE_ATTENTION_LEVELS: readonly GuideAttentionLevel[] = ['high', 'normal', 'skim'];
+
+export interface GuideSectionAttention {
+  /** high: look closely; normal: read; skim: skim. */
+  level: GuideAttentionLevel;
+  /** Why, in a sentence (shown under the chapter's title). */
+  reason?: string;
 }
 
 /** The kinds of picture a guide overview or chapter can carry. Mermaid renders through

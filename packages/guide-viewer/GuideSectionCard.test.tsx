@@ -338,3 +338,35 @@ describe('GuideSectionCard: a chapter\'s diagram (format version 5)', () => {
     expect(card().querySelector('svg[data-drawn-chapter]')).not.toBeNull();
   });
 });
+
+describe('a chapter\'s attention (format version 6)', () => {
+  async function mount(props: Partial<React.ComponentProps<typeof GuideSectionCard>>) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(renderCard(makeState({ files: [makeFile()] }), props));
+    });
+    return host!;
+  }
+
+  for (const [level, label] of [['high', 'Look closely'], ['normal', 'Read'], ['skim', 'Skim']] as const) {
+    test.skipIf(!hasDom)(`${level}: a "${label}" chip and the reason in a card under the title`, async () => {
+      const el = await mount({ section: { ...section, attention: { level, reason: 'Why it matters.' } } });
+      const card = el.querySelector(`[data-guide-attention-card="${level}"]`)!;
+      expect(card.querySelector(`[data-guide-attention="${level}"]`)!.textContent).toBe(label);
+      expect(card.textContent).toContain('Why it matters.');
+    });
+  }
+
+  test.skipIf(!hasDom)('a folded chapter keeps its chip beside the title', async () => {
+    const el = await mount({ section: { ...section, attention: { level: 'high' } }, reviewed: true });
+    expect(el.querySelector('[data-guide-attention-card]')).toBeNull();
+    expect(el.querySelector('[data-guide-attention="high"]')!.textContent).toBe('Look closely');
+  });
+
+  test.skipIf(!hasDom)('a chapter without attention draws neither', async () => {
+    const el = await mount({});
+    expect(el.querySelector('[data-guide-attention]')).toBeNull();
+  });
+});

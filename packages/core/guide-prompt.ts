@@ -9,7 +9,7 @@
  * sessions) stays there.
  */
 
-import type { CodeGuideOutput, GuideDiffRef, GuideSection } from "./guide";
+import { GUIDE_ATTENTION_LEVELS, type CodeGuideOutput, type GuideAttentionLevel, type GuideDiffRef, type GuideSection, type GuideSectionAttention } from "./guide";
 import type { DiffType } from "./diff-type";
 import {
   buildWorkspacePromptContextLines,
@@ -58,8 +58,24 @@ export const GUIDE_SCHEMA_JSON = JSON.stringify({
               additionalProperties: false,
             },
           },
+          // How closely to read the chapter (snapshot format version 6), or null. Listed as required and
+          // nullable, not optional: strict structured-output engines need every property in `required`.
+          attention: {
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  level: { type: "string", enum: ["high", "normal", "skim"] },
+                  reason: { type: "string" },
+                },
+                required: ["level", "reason"],
+                additionalProperties: false,
+              },
+              { type: "null" },
+            ],
+          },
         },
-        required: ["title", "overview", "diffs"],
+        required: ["title", "overview", "diffs", "attention"],
         additionalProperties: false,
       },
     },
@@ -428,7 +444,21 @@ export function sanitizeGuideSection(raw: unknown): GuideSection | null {
   // Keeping the section (titled) beats dropping it: its files were PLACED by
   // the model, so they're not in unplacedFiles and dropping would silently
   // orphan them from the guide's coverage story.
-  return { title: title.trim() ? title : "Untitled section", overview, diffs };
+  const attention = sanitizeGuideAttention(s.attention);
+  return { title: title.trim() ? title : "Untitled section", overview, diffs, ...(attention ? { attention } : {}) };
+}
+
+/**
+ * A section's `attention` from untrusted output: `{ level, reason? }` when the
+ * level is one of high, normal, skim; anything else (null, a bad level, a
+ * wrong shape) is dropped, never a reason to drop the section.
+ */
+export function sanitizeGuideAttention(raw: unknown): GuideSectionAttention | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const a = raw as Record<string, unknown>;
+  if (typeof a.level !== "string" || !(GUIDE_ATTENTION_LEVELS as readonly string[]).includes(a.level)) return undefined;
+  const reason = typeof a.reason === "string" ? a.reason.trim() : "";
+  return { level: a.level as GuideAttentionLevel, ...(reason ? { reason } : {}) };
 }
 
 /** Sanitizes a raw sections array (see `sanitizeGuideSection`). Shared by the

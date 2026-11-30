@@ -69,7 +69,7 @@ describe("parseGuideSnapshot rejects what it must", () => {
     ["unknown top-level field", (s) => (s.annotations = []), "$"],
     ["unknown guide field", (s) => (s.guide.saved = true), "$.guide"],
     ["unknown section field", (s) => (s.guide.sections[0].order = 1), "$.guide.sections[0]"],
-    ["unknown version", (s) => (s.version = 6), "$.version"],
+    ["unknown version", (s) => (s.version = 7), "$.version"],
     // Version 1 has no overview: a v1 reader never sees one.
     ["overview on a version-1 snapshot", (s) => (s.guide.overview = { text: "x" }), "$.guide"],
     ["empty overview text", (s) => { s.version = 2; s.guide.overview = { text: "  " }; }, "$.guide.overview.text"],
@@ -449,6 +449,63 @@ describe("format version 5: a chapter's diagram", () => {
       const parsed = parseGuideSnapshot(doc);
       expect(parsed.ok).toBe(false);
       if (!parsed.ok) expect(parsed.error.path.startsWith("$.guide.sections[0].diagram")).toBe(true);
+    });
+  }
+});
+
+describe("format version 6: how closely to read a chapter", () => {
+  const pieces = {
+    reviewed: [true, false],
+    review: { rawPatch: FIXTURE_PATCH_TS_JSON, gitRef: "origin/main..HEAD", diffType: "since-base", base: "origin/main", source: FIXTURE_V1_LOCAL.source },
+    generator: FIXTURE_V1_LOCAL.generator,
+    exportedAt: FIXTURE_V1_LOCAL.exportedAt,
+  };
+  const { reviewed: _r, ...base } = FIXTURE_V1_LOCAL.guide;
+  const withAttention = (attention: unknown, extra: Record<string, unknown> = {}) => ({
+    ...base,
+    sections: base.sections.map((section, i) => (i === 0 ? { ...section, attention, ...extra } : section)),
+  });
+  const build = (attention: unknown, extra: Record<string, unknown> = {}) =>
+    buildGuideSnapshot({ ...pieces, guide: withAttention(attention, extra) as typeof base });
+
+  test("a chapter with attention builds version 6 and reads it back on that chapter only", () => {
+    const built = build({ level: "high", reason: "  The token check moved.  " });
+    expect(built.version).toBe(6);
+    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(built)));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.guide.sections[0]!.attention).toEqual({ level: "high", reason: "The token check moved." });
+    expect("attention" in parsed.value.guide.sections[1]!).toBe(false);
+  });
+
+  test("version 6 keeps a chapter's diagram too, and stray attention fields never travel", () => {
+    const diagram = { kind: "mermaid" as const, source: "flowchart LR\n  a --> b" };
+    const built = build({ level: "skim", note: "x" }, { diagram });
+    expect(built.guide.sections[0]!.attention).toEqual({ level: "skim" });
+    const parsed = parseGuideSnapshot(JSON.parse(JSON.stringify(built)));
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.value.guide.sections[0]!.diagram).toEqual(diagram);
+  });
+
+  test("attention is refused below version 6: an older reader never sees it", () => {
+    const doc = JSON.parse(JSON.stringify(build({ level: "normal" })));
+    for (const version of [1, 2, 3, 4, 5]) expect(parseGuideSnapshot({ ...doc, version }).ok).toBe(false);
+  });
+
+  const bad: Array<[string, unknown]> = [
+    ["an unknown level", { level: "urgent" }],
+    ["no level", { reason: "why" }],
+    ["a reason that is not a string", { level: "high", reason: 3 }],
+    ["an unknown field", { level: "high", score: 9 }],
+    ["attention that is not an object", "high"],
+  ];
+  for (const [name, attention] of bad) {
+    test(`refuses ${name}`, () => {
+      const doc = JSON.parse(JSON.stringify(build({ level: "high" })));
+      doc.guide.sections[0].attention = attention;
+      const parsed = parseGuideSnapshot(doc);
+      expect(parsed.ok).toBe(false);
+      if (!parsed.ok) expect(parsed.error.path.startsWith("$.guide.sections[0].attention")).toBe(true);
     });
   }
 });

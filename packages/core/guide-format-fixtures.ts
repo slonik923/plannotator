@@ -8,7 +8,7 @@
  * Add fixtures; never edit or delete one that shipped.
  */
 
-import type { GuideSnapshot, GuideSnapshotV1, GuideSnapshotV2 } from "./guide-format";
+import type { GuideSnapshot, GuideSnapshotV1, GuideSnapshotV2, GuideSnapshotV6 } from "./guide-format";
 
 export const FIXTURE_PATCH_TS_JSON = `diff --git a/src/auth.ts b/src/auth.ts
 index 1111111..2222222 100644
@@ -151,6 +151,20 @@ export const FIXTURE_V2_HTML: GuideSnapshotV2 = {
   },
 };
 
+/** Version 6: a chapter says how closely to read it (and a chapter diagram, which version 6 keeps). */
+export const FIXTURE_V6_ATTENTION: GuideSnapshotV6 = {
+  ...FIXTURE_V1_LOCAL,
+  version: 6,
+  guide: {
+    ...FIXTURE_V1_LOCAL.guide,
+    sections: FIXTURE_V1_LOCAL.guide.sections.map((section, i) =>
+      i === 0
+        ? { ...section, attention: { level: "high", reason: "The refresh guard runs before every request." } }
+        : { ...section, attention: { level: "skim" } },
+    ),
+  },
+};
+
 export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; readonly snapshot: GuideSnapshot }> = [
   { name: "v1-local", snapshot: FIXTURE_V1_LOCAL },
   { name: "v1-pr", snapshot: FIXTURE_V1_PR },
@@ -159,4 +173,5 @@ export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; rea
   { name: "v2-overview", snapshot: FIXTURE_V2_OVERVIEW },
   { name: "v2-pr-text", snapshot: FIXTURE_V2_PR_TEXT },
   { name: "v2-html", snapshot: FIXTURE_V2_HTML },
+  { name: "v6-attention", snapshot: FIXTURE_V6_ATTENTION },
 ];

@@ -46,6 +46,7 @@ import { getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, parsePRUrl, 
 import { parseRemoteUrl } from "@plannotator/shared/repo";
 import { loadConfig, resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
 import { validateGuideOutput } from "./guide-review";
+import { sanitizeGuideAttention } from "@plannotator/core/guide-prompt";
 import { GuideShareError, shareGuide, unshareGuide } from "./guide-share";
 
 export interface GuideCliResult {
@@ -267,6 +268,18 @@ export function buildAuthoredGuideSnapshot(
         return void diagrams.push(undefined);
       }
       diagrams.push({ kind: "mermaid", source: r.source });
+    });
+  }
+  // How closely to read a chapter (format version 6): checked here, where the in-app validator would quietly drop it.
+  if (Array.isArray(g.sections)) {
+    g.sections.forEach((section, i) => {
+      const a = section && typeof section === "object" ? (section as Record<string, unknown>).attention : undefined;
+      if (a === undefined || a === null) return;
+      const r = (a && typeof a === "object" && !Array.isArray(a) ? a : {}) as Record<string, unknown>;
+      const extra = Object.keys(r).filter((k) => k !== "level" && k !== "reason");
+      if (!sanitizeGuideAttention(a) || (r.reason !== undefined && typeof r.reason !== "string") || extra.length > 0) {
+        problems.push(`sections[${i}].attention must be { "level": "high" | "normal" | "skim", "reason"?: "<why>" }.`);
+      }
     });
   }
   if (problems.length > 0) return { ok: false, error: `Guide is not valid:\n- ${problems.join("\n- ")}` };
