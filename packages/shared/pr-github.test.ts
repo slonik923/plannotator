@@ -1,5 +1,5 @@
 import { describe, expect, test, spyOn } from "bun:test";
-import { fetchGhPR, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
+import { fetchGhPR, reactionsOf, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
 import { fetchPRContextWithReviewers } from "./pr-provider";
 import { parseDiffGitHeader, parseDiffFilePathLines, parseDiffMetadataPathLines } from "./diff-paths";
 import type { PRRuntime } from "./pr-types";
@@ -368,5 +368,41 @@ describe("reconstructGhPatch", () => {
     expect(patch).toContain("copy from orig.ts");
     expect(patch).toContain("copy to copy.ts");
     expect(patch.split("\n")[0]).toBe("diff --git a/orig.ts b/copy.ts");
+  });
+});
+
+describe("reactions on PR comments and review threads", () => {
+  test("only reactions with givers are kept, from either count shape", () => {
+    expect(reactionsOf([
+      { content: "THUMBS_UP", reactors: { totalCount: 3 } },
+      { content: "HEART", users: { totalCount: 1 } },
+      { content: "EYES", reactors: { totalCount: 0 } },
+      { content: 7 },
+    ])).toEqual([{ content: "THUMBS_UP", count: 3 }, { content: "HEART", count: 1 }]);
+    expect(reactionsOf(undefined)).toEqual([]);
+  });
+
+  test("the context carries them on issue comments and thread comments; the thread query asks for them", async () => {
+    let threadQuery = "";
+    const runtime: PRRuntime = {
+      async runCommand(_command, args) {
+        if (args[0] === "pr") {
+          return { stdout: JSON.stringify({ comments: [{ id: "IC_1", author: { login: "ana" }, body: "Nice", createdAt: "", url: "u", reactionGroups: [{ content: "HOORAY", users: { totalCount: 2 } }] }] }), stderr: "", exitCode: 0 };
+        }
+        if (args.includes("graphql")) {
+          threadQuery = args.find((a) => a.startsWith("query=")) ?? "";
+          return {
+            stdout: JSON.stringify({ data: { repository: { pullRequest: { comments: { nodes: [] }, reviews: { nodes: [] }, reviewThreads: { nodes: [{ id: "T1", path: "a.ts", line: 1, comments: { nodes: [{ id: "RC_1", body: "Why?", author: { login: "bo" }, createdAt: "", url: "u", reactionGroups: [{ content: "THUMBS_UP", reactors: { totalCount: 4 } }] }] } }] } } } } }),
+            stderr: "",
+            exitCode: 0,
+          };
+        }
+        return { stdout: "{}", stderr: "", exitCode: 0 };
+      },
+    };
+    const context = await fetchPRContextWithReviewers(runtime, { platform: "github", host: "github.com", owner: "o", repo: "r", number: 7 });
+    expect(threadQuery).toContain("reactionGroups { content reactors { totalCount } }");
+    expect(context.comments[0]!.reactions).toEqual([{ content: "HOORAY", count: 2 }]);
+    expect(context.reviewThreads[0]!.comments[0]!.reactions).toEqual([{ content: "THUMBS_UP", count: 4 }]);
   });
 });

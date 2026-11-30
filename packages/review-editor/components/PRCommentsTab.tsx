@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect, useRef, useCallback } from 'react';
+import { Reactions } from './Reactions';
 import { PanelEmptyState } from './PanelEmptyState';
 import { getPlatformLabel, type Platform, type PRContext, type PRComment, type PRMetadata, type PRReview, type PRReviewThread } from '@plannotator/shared/pr-types';
 import { MarkdownBody } from './MarkdownBody';
@@ -536,6 +537,7 @@ export const PRCommentsTab: React.FC<PRCommentsTabProps> = React.memo(({ context
                     <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={prMetadata} markdown={entry.data.body} textClassName="text-[13px]" />
                   </div>
                 )}
+                {!isCollapsed && entry.kind === 'comment' && <Reactions reactions={(entry.data as PRComment).reactions} className="mt-1.5" />}
 
                 {!isCollapsed && (
                   <PRCommentLinkActions
@@ -680,6 +682,7 @@ function ThreadCard({ thread, isSelected, isCollapsed, onSelect, onToggleCollaps
             <div className={`relative mt-2 ${isDimmed && !isExpanded ? 'max-h-16 overflow-hidden' : ''}`}>
               <div className={`leading-relaxed review-comment-markdown ${isDimmed && !isExpanded ? 'text-muted-foreground' : 'text-foreground/85'}`}>
                 <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={forgejoPR} markdown={first.body} textClassName="text-[13px]" />
+                <Reactions reactions={first.reactions} className="mt-1.5" />
               </div>
               {isDimmed && !isExpanded && (
                 <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-card to-transparent pointer-events-none" />
@@ -712,6 +715,7 @@ function ThreadCard({ thread, isSelected, isCollapsed, onSelect, onToggleCollaps
                   </div>
                   <div className="pl-6 leading-relaxed review-comment-markdown text-foreground/85">
                     <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={forgejoPR} markdown={reply.body} textClassName="text-[13px]" />
+                    <Reactions reactions={reply.reactions} className="mt-1" />
                   </div>
                 </div>
               ))}
