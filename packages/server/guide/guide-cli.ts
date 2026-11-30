@@ -22,6 +22,7 @@ import { basename, resolve } from "node:path";
 import {
   buildGuideSnapshot,
   createGuideHtml,
+  GUIDE_SNAPSHOT_ATTENTION_VERSION,
   guideExportFilename,
   listGuidePatchFiles,
   parseGuideSnapshot,
@@ -45,6 +46,8 @@ import {
 import { getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, parsePRUrl, type PRRef } from "@plannotator/shared/pr-types";
 import { parseRemoteUrl } from "@plannotator/shared/repo";
 import { loadConfig, resolveGuideShareUrl, resolveSharingEnabled } from "@plannotator/shared/config";
+import { checkGuideRanges, readGuideDiffRanges, type GuideDiffRange } from "@plannotator/core/guide-notes";
+import { fetchPR } from "../pr";
 import { validateGuideOutput } from "./guide-review";
 import { sanitizeGuideAttention } from "@plannotator/core/guide-prompt";
 import { GuideShareError, shareGuide, unshareGuide } from "./guide-share";
@@ -77,7 +80,9 @@ export const GUIDE_CLI_USAGE = [
   "  --id <id>          A guide Plannotator saved (see `plannotator guide list`)",
   "  --guide <file>     A guide you wrote: { title, intent, sections[{ title, overview, diffs[{ file, summary }] }],",
   "                     unplacedFiles?, review?{ gitRef, base }, source?, generator? }. Validated against --patch;",
-  "                     every file in the guide must appear in the patch. Provenance (repo, branch, head) is read",
+  "                     every file in the guide must appear in the patch. A diff may carry ranges: [{ side, start,",
+  "                     end }] (one hunk each); a file then may appear in several chapters with different ranges.",
+  "                     Provenance (repo, branch, head) is read",
   "                     from git in the current directory unless `source` says otherwise.",
   "  --patch <file>     The unified diff the guide describes (`git diff <base>...HEAD > guide.patch`); `-` reads stdin",
   "  --snapshot <file>  A complete portable guide snapshot document (JSON)",
@@ -86,6 +91,9 @@ export const GUIDE_CLI_USAGE = [
   "  --pr <url>         (import) The PR this guide reviews: it's saved with that PR's repository and labelled with it.",
   "                     Default: the guide's own PR, else the origin remote, else this directory.",
   "                     A --pr that names a different PR than the guide is refused.",
+  "                     The guide records the commit it was written for (source.headSha, source.baseSha): read",
+  "                     from the PR on import, or given with --head <sha>.",
+  "  --head <sha>       (import) The commit the guide was written for, when it is not the PR's current head.",
   "",
   "Share options:",
   "  --public           Store the guide unencrypted so the link can unfurl with a preview. By default the",
@@ -224,7 +232,7 @@ export function buildAuthoredGuideSnapshot(
     problems.push("`sections` must be a non-empty array.");
   } else {
     const patchSet = new Set(patchFiles);
-    const seen = new Map<string, number>();
+    const rangeRefs = new Map<string, GuideDiffRange[]>();
     const unknown = new Set<string>();
     g.sections.forEach((section, i) => {
       if (!section || typeof section !== "object") { problems.push(`sections[${i}] must be an object.`); return; }
@@ -237,14 +245,28 @@ export function buildAuthoredGuideSnapshot(
         if (typeof r.file !== "string" || r.file === "") { problems.push(`sections[${i}].diffs[${j}].file must be a path from the patch.`); continue; }
         if (typeof r.summary !== "string") problems.push(`sections[${i}].diffs[${j}].summary must be a string.`);
         if (!patchSet.has(r.file)) unknown.add(r.file);
-        const first = seen.get(r.file);
-        if (first !== undefined) problems.push(`${r.file} is placed twice (sections[${first}] and sections[${i}]); a file belongs to one section.`);
-        else seen.set(r.file, i);
+        // Which lines of the file this chapter holds (format version 6): shape here, hunks and overlaps below.
+        const read = readGuideDiffRanges(r.ranges, `sections[${i}].diffs[${j}].ranges`);
+        problems.push(...read.problems);
+        if (r.ranges !== undefined && read.problems.length === 0) rangeRefs.set(`${i}:${j}`, read.ranges);
       }
     });
     if (unknown.size > 0) {
       problems.push(
         `These files are not in the patch: ${[...unknown].join(", ")}.\nFiles in the patch:\n  ${patchFiles.join("\n  ")}`,
+      );
+    }
+    // Hunks, overlaps and the one-placement rule for a file without ranges, once everything else reads.
+    if (problems.length === 0) {
+      problems.push(
+        ...checkGuideRanges(
+          {
+            sections: (g.sections as Array<{ diffs?: Array<{ file: string }> }>).map((sec, i) => ({
+              diffs: (sec.diffs ?? []).map((r, j) => ({ file: r.file, ranges: rangeRefs.get(`${i}:${j}`) })),
+            })),
+          },
+          rawPatch,
+        ),
       );
     }
     if (g.unplacedFiles !== undefined) {
@@ -293,7 +315,13 @@ export function buildAuthoredGuideSnapshot(
   const review = (g.review && typeof g.review === "object" ? g.review : {}) as Record<string, unknown>;
   const gitRef = typeof review.gitRef === "string" && review.gitRef.trim() ? review.gitRef.trim() : "HEAD";
   const base = typeof review.base === "string" && review.base.trim() ? review.base.trim() : undefined;
-  const source = { ...(opts.source ?? inferGuideSource(opts.cwd)), ...((g.source as Partial<GuideSnapshotSource> | undefined) ?? {}) } as GuideSnapshotSource;
+  const own = (g.source as Partial<GuideSnapshotSource> | undefined) ?? {};
+  const merged = { ...(opts.source ?? inferGuideSource(opts.cwd)), ...own } as GuideSnapshotSource;
+  // A base sha read from the PR goes with the PR's head: when the guide names another head, it is not that base.
+  const source: GuideSnapshotSource =
+    own.headSha !== undefined && own.headSha !== opts.source?.headSha && own.baseSha === undefined
+      ? (({ baseSha: _b, ...rest }) => rest)(merged)
+      : merged;
   const generator: GuideSnapshotGenerator = {
     generatedAt: opts.now ?? new Date().toISOString(),
     ...((g.generator as GuideSnapshotGenerator | undefined) ?? {}),
@@ -388,6 +416,15 @@ function loadSnapshotSource(args: SourceArgs, cwd: string, io: GuideCliIo, autho
   return { ok: true, snapshot: parsed.value };
 }
 
+/**
+ * The portable file and the guides.show viewer cannot read format version 6 (a chapter's attention, ranges, a base
+ * sha) yet: an export of one would be a file that opens blank. Say so instead of writing it.
+ */
+function portableExportRefusal(snapshot: GuideSnapshot): string | null {
+  if (snapshot.version < GUIDE_SNAPSHOT_ATTENTION_VERSION) return null;
+  return `This guide is snapshot format version ${snapshot.version} (it carries chapter attention, line ranges or a base commit), which the portable HTML export and the guides.show viewer cannot read yet. Nothing was written. Open the guide in \`plannotator review\` instead.\n`;
+}
+
 export function runGuideExport(argv: string[], env: NodeJS.ProcessEnv = process.env, cwd = process.cwd(), io: GuideCliIo = {}): GuideCliResult {
   const outOpt = takeOption(argv, "--out");
   if ("error" in outOpt) return { code: 2, stderr: `${outOpt.error}\n\n${GUIDE_CLI_USAGE}\n` };
@@ -399,6 +436,8 @@ export function runGuideExport(argv: string[], env: NodeJS.ProcessEnv = process.
   const source = loadSnapshotSource(parsedSource.args, cwd, io);
   if (!source.ok) return source.result;
   const { snapshot } = source;
+  const unreadable = portableExportRefusal(snapshot);
+  if (unreadable) return { code: 1, stderr: unreadable };
 
   const viewer = resolveGuideViewerAssets(GUIDE_VIEWER_MANIFEST, { baseUrl: viewerOpt.value ?? env.PLANNOTATOR_GUIDE_VIEWER_URL });
   const html = createGuideHtml(snapshot, { viewer });
@@ -441,6 +480,8 @@ export async function runGuideShare(argv: string[], env: NodeJS.ProcessEnv = pro
   }
   const source = loadSnapshotSource(parsedSource.args, cwd, io);
   if (!source.ok) return source.result;
+  const unreadable = portableExportRefusal(source.snapshot);
+  if (unreadable) return { code: 1, stderr: unreadable };
   // One link per saved guide: the envelope is the only place the delete token
   // lives, so a second upload would orphan the first on the host.
   const existing = source.saved?.share;
@@ -525,7 +566,12 @@ export async function runGuideUnshare(argv: string[], env: NodeJS.ProcessEnv = p
 export async function runGuideImport(argv: string[], cwd = process.cwd(), io: GuideCliIo = {}): Promise<GuideCliResult> {
   const prOpt = takeOption(argv, "--pr");
   if ("error" in prOpt) return { code: 2, stderr: `${prOpt.error}\n\n${GUIDE_CLI_USAGE}\n` };
-  const parsedSource = parseSourceArgs(prOpt.rest);
+  const headOpt = takeOption(prOpt.rest, "--head");
+  if ("error" in headOpt) return { code: 2, stderr: `${headOpt.error}\n\n${GUIDE_CLI_USAGE}\n` };
+  if (headOpt.value !== undefined && !/^[0-9a-f]{7,64}$/i.test(headOpt.value)) {
+    return { code: 2, stderr: `--head must be a commit sha (7 to 64 hex digits), got ${JSON.stringify(headOpt.value)}.\n\n${GUIDE_CLI_USAGE}\n` };
+  }
+  const parsedSource = parseSourceArgs(headOpt.rest);
   if (!parsedSource.ok) return parsedSource.result;
   if (parsedSource.args.id) return { code: 2, stderr: `import takes --guide with --patch, or --snapshot (a guide with an --id is already saved).\n\n${GUIDE_CLI_USAGE}\n` };
   if (parsedSource.args.rest.length > 0) return { code: 2, stderr: `Unknown argument: ${parsedSource.args.rest[0]}\n\n${GUIDE_CLI_USAGE}\n` };
@@ -536,7 +582,28 @@ export async function runGuideImport(argv: string[], cwd = process.cwd(), io: Gu
   // An authored guide imported with --pr describes that PR: its source says
   // so and carries no local head, which is not the PR's head and would mark
   // the guide as moved in the PR's review.
-  const authoredSource = argRef && argUrl && parsedSource.args.guide ? prSnapshotSource(argRef, argUrl) : undefined;
+  let authoredSource = argRef && argUrl && parsedSource.args.guide ? prSnapshotSource(argRef, argUrl) : undefined;
+  // What the guide was written for: --head, else the PR's head and base now (the guide's own source wins over both).
+  let warning = "";
+  if (authoredSource && argRef) {
+    if (headOpt.value !== undefined) {
+      authoredSource = { ...authoredSource, headSha: headOpt.value.toLowerCase() };
+    } else {
+      try {
+        const { metadata } = await fetchPR(argRef);
+        authoredSource = {
+          ...authoredSource,
+          ...(metadata.headSha ? { headSha: metadata.headSha } : {}),
+          ...(metadata.baseSha ? { baseSha: metadata.baseSha } : {}),
+        };
+      } catch (e) {
+        warning = `Warning: could not read the PR's head commit (${e instanceof Error ? e.message : String(e)}); the guide is saved without one. Pass --head <sha> to record it.\n`;
+      }
+    }
+  } else if (headOpt.value !== undefined) {
+    if (!parsedSource.args.guide) return { code: 2, stderr: `--head goes with --guide.\n\n${GUIDE_CLI_USAGE}\n` };
+    authoredSource = { ...inferGuideSource(cwd), headSha: headOpt.value.toLowerCase() };
+  }
   const source = loadSnapshotSource(parsedSource.args, cwd, io, authoredSource);
   if (!source.ok) return source.result;
   const { snapshot } = source;
@@ -574,7 +641,7 @@ export async function runGuideImport(argv: string[], cwd = process.cwd(), io: Gu
     omitHeadSha: argUrl !== undefined && !ownRef,
   });
   if (!saved.ok) return { code: 1, stderr: `Could not save the guide: ${saved.error}\n` };
-  return { code: 0, stdout: `${saved.id}\n`, stderr: `${caseWarning}Saved ${snapshot.guide.title} for ${label} (${repoKey}). The next \`plannotator review\` of that repository lists it under Guides.\n` };
+  return { code: 0, stdout: `${saved.id}\n`, stderr: `${warning}${caseWarning}Saved ${snapshot.guide.title} for ${label} (${repoKey}). The next \`plannotator review\` of that repository lists it under Guides.\n` };
 }
 
 /**

@@ -1071,3 +1071,4 @@ packages/review-editor/components/guide/GuideChapterNotes.test.tsx
 packages/review-editor/components/noteGutterMarks.test.ts
 packages/review-editor/components/TextLinks.test.tsx
 packages/review-editor/components/guide/GuideScreen.fitHeights.test.tsx
+packages/review-editor/components/guide/GuideHeadBanner.test.tsx

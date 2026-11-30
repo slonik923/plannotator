@@ -165,6 +165,55 @@ export const FIXTURE_V6_ATTENTION: GuideSnapshotV6 = {
   },
 };
 
+/** A file with two separate hunks, for chapters that each hold one of them. */
+export const FIXTURE_PATCH_TWO_HUNKS = `diff --git a/src/events.ts b/src/events.ts
+index 5555555..6666666 100644
+--- a/src/events.ts
++++ b/src/events.ts
+@@ -1,3 +1,3 @@
+ export function first() {
+-  return 1;
++  return 2;
+ }
+@@ -20,3 +20,3 @@
+ export function second() {
+-  return "a";
++  return "b";
+ }
+`;
+
+/** Version 6: the commit the guide was written for, and one file held by two chapters, a hunk each. */
+export const FIXTURE_V6_RANGES: GuideSnapshotV6 = {
+  ...FIXTURE_V1_LOCAL,
+  version: 6,
+  guide: {
+    title: "Events",
+    intent: "Two functions of one file change for different reasons.",
+    sections: [
+      {
+        title: "The first function",
+        overview: "It returns 2 now.",
+        diffs: [{ file: "src/events.ts", summary: "first()", ranges: [{ side: "new", start: 1, end: 3 }] }],
+      },
+      {
+        title: "The second function",
+        overview: "It returns b now.",
+        diffs: [{ file: "src/events.ts", summary: "second()", ranges: [{ side: "new", start: 20, end: 22 }] }],
+      },
+    ],
+    unplacedFiles: [],
+    reviewed: [false, false],
+  },
+  review: { rawPatch: FIXTURE_PATCH_TWO_HUNKS, gitRef: "origin/main..HEAD", diffType: "since-base", base: "origin/main" },
+  source: {
+    kind: "pr",
+    repo: "acme/demo",
+    headSha: "0123456789abcdef0123456789abcdef01234567",
+    baseSha: "89abcdef0123456789abcdef0123456789abcdef",
+    pr: { url: "https://github.com/acme/demo/pull/9", number: 9, platform: "github" },
+  },
+};
+
 export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; readonly snapshot: GuideSnapshot }> = [
   { name: "v1-local", snapshot: FIXTURE_V1_LOCAL },
   { name: "v1-pr", snapshot: FIXTURE_V1_PR },
@@ -174,4 +223,5 @@ export const GUIDE_SNAPSHOT_FIXTURES: ReadonlyArray<{ readonly name: string; rea
   { name: "v2-pr-text", snapshot: FIXTURE_V2_PR_TEXT },
   { name: "v2-html", snapshot: FIXTURE_V2_HTML },
   { name: "v6-attention", snapshot: FIXTURE_V6_ATTENTION },
+  { name: "v6-ranges", snapshot: FIXTURE_V6_RANGES },
 ];

@@ -9,6 +9,8 @@ import { decrypt } from "@plannotator/shared/crypto";
 import { GUIDE_VIEWER_MANIFEST } from "@plannotator/shared/guide-viewer-manifest";
 import { GUIDE_SNAPSHOT_SCRIPT_ID, parseGuideSnapshot, parseGuideSnapshotJson } from "@plannotator/shared/guide-format";
 import { FIXTURE_V1_LOCAL, FIXTURE_V1_PR } from "@plannotator/shared/guide-format-fixtures";
+import { createFakePRRuntime } from "../../../tests/helpers/fake-pr-runtime";
+import { setPRCommandRuntimeForTests } from "../pr";
 import { parseGuideShareTtl, runGuideCli } from "./guide-cli";
 
 const PATCH = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new\n";
@@ -186,15 +188,15 @@ describe("plannotator guide", () => {
     expect(html.stderr).toContain("sections[0].diagram");
   });
 
-  test("export --guide keeps a chapter's attention (format version 6) and refuses a bad level", async () => {
+  test("export --guide refuses a version 6 guide (attention) with a clear message, and refuses a bad level", async () => {
     writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
     const attention = { level: "high", reason: "The refresh guard moved." };
     writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, sections: [{ ...AUTHORED.sections[0], attention }] }));
     const res = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch", "--out", "-"], {}, workDir);
-    expect(res.code).toBe(0);
-    const snap = embeddedSnapshot(res.stdout!);
-    expect(snap.version).toBe(6);
-    expect(snap.guide.sections[0].attention).toEqual(attention);
+    expect(res.code).toBe(1);
+    expect(res.stdout).toBeUndefined();
+    expect(res.stderr).toContain("version 6");
+    expect(res.stderr).toContain("Nothing was written");
     writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, sections: [{ ...AUTHORED.sections[0], attention: { level: "urgent" } }] }));
     const bad = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
     expect(bad.code).toBe(1);
@@ -215,7 +217,7 @@ describe("plannotator guide", () => {
     write({ ...AUTHORED, sections: [...AUTHORED.sections, { title: "Again", overview: "dup", diffs: [{ file: "src/auth.ts", summary: "again" }] }] });
     const dup = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
     expect(dup.code).toBe(1);
-    expect(dup.stderr).toContain("placed twice");
+    expect(dup.stderr).toContain("may be placed only once");
 
     write({ intent: "no title", sections: [] });
     const shape = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
@@ -239,6 +241,21 @@ describe("plannotator guide", () => {
   // What regresses: an imported guide lands on a shelf the review session
   // never reads, so it silently never shows up under Guides.
   describe("import", () => {
+    const PR_HEAD = "f".repeat(40);
+    const PR_BASE = "b".repeat(40);
+    /** `gh pr view` answers with the PR's head and base, as the platform would; everything else is refused. */
+    const installPrRuntime = (head = PR_HEAD) =>
+      setPRCommandRuntimeForTests(
+        createFakePRRuntime((c) =>
+          c.args[0] === "pr" && c.args[1] === "view"
+            ? { exitCode: 0, stderr: "", stdout: JSON.stringify({ id: "PR_1", title: "T", author: { login: "a" }, baseRefName: "main", headRefName: "feat", baseRefOid: PR_BASE, headRefOid: head, url: "https://github.com/acme/widgets/pull/7" }) }
+            : c.args[0] === "pr" && c.args[1] === "diff"
+              ? { exitCode: 0, stderr: "", stdout: "" }
+              : undefined,
+        ).runtime,
+      );
+    beforeEach(() => installPrRuntime());
+    afterEach(() => setPRCommandRuntimeForTests(null));
     /** A review session as the review servers build it: PR mode has no git cwd; branch mode reads git in the repo. */
     const session = (
       pr: { url: string; headSha: string; label: string } | null = null,
@@ -408,14 +425,15 @@ describe("plannotator guide", () => {
       writeFileSync(join(workDir, "guide.json"), JSON.stringify(AUTHORED));
       writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
       const url = "https://github.com/acme/widgets/pull/7";
-      const res = await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--pr", url], {}, workDir);
+      // --head: the PR's base is then not read, so the guide stays version 1 and exports.
+      const res = await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--pr", url, "--head", "f".repeat(40)], {}, workDir);
       expect(res.code).toBe(0);
       const id = res.stdout!.trim();
 
       const rows = await session({ url, headSha: "f".repeat(40), label: "PR #7" }).listSaved();
       expect(rows.map((r) => ({ id: r.id, label: r.label, moved: r.moved }))).toEqual([{ id, label: "PR #7", moved: false }]);
 
-      const expectedSource = { kind: "pr", repo: "acme/widgets", pr: { url, number: 7, platform: "github" } };
+      const expectedSource = { kind: "pr", repo: "acme/widgets", headSha: "f".repeat(40), pr: { url, number: 7, platform: "github" } };
       const exported = embeddedSnapshot((await runGuideCli(["export", "--id", id, "--out", "-"], {}, workDir)).stdout!);
       expect(exported.source).toEqual(expectedSource);
 
@@ -429,6 +447,80 @@ describe("plannotator guide", () => {
       const key = new URLSearchParams(new URL(shared.stdout!.trim()).hash.slice(1)).get("key")!;
       const uploaded = parseGuideSnapshot(await decompress(await decrypt(body!.data, key)));
       expect(uploaded.ok && uploaded.value.source).toEqual(expectedSource);
+    });
+
+
+    test("import --pr records the PR's head and base on the guide (version 6), and the saved guide is not moved at that head", async () => {
+      initRepo("git@github.com:acme/widgets.git");
+      writeFileSync(join(workDir, "guide.json"), JSON.stringify(AUTHORED));
+      writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
+      const url = "https://github.com/acme/widgets/pull/7";
+      const res = await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--pr", url], {}, workDir);
+      expect(res.code).toBe(0);
+      const saved = loadGuide("github.com__acme__widgets", res.stdout!.trim());
+      expect(saved?.headSha).toBe(PR_HEAD);
+      expect(saved?.review?.source).toMatchObject({ headSha: PR_HEAD, baseSha: PR_BASE });
+      // What the review app reads for its banner: the commit, and a fingerprint of each placed file's patch.
+      const served = await session({ url, headSha: "e".repeat(40), label: "PR #7" }).getSavedGuideData(res.stdout!.trim());
+      expect(served?.writtenFor?.headSha).toBe(PR_HEAD);
+      expect(served?.writtenFor?.baseSha).toBe(PR_BASE);
+      expect(Object.keys(served?.writtenFor?.patchHashes ?? {}).sort()).toEqual(["package.json", "src/auth.ts"]);
+    });
+
+    test("import --head records that commit and reads nothing from the PR; a failed PR read warns and saves without a head", async () => {
+      writeFileSync(join(workDir, "guide.json"), JSON.stringify(AUTHORED));
+      writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
+      const url = "https://github.com/acme/widgets/pull/7";
+      const sha = "abc1234def5678";
+      const given = await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--pr", url, "--head", sha], {}, workDir);
+      expect(given.code).toBe(0);
+      expect(loadGuide("github.com__acme__widgets", given.stdout!.trim())?.review?.source).toMatchObject({ headSha: sha });
+      expect(loadGuide("github.com__acme__widgets", given.stdout!.trim())?.review?.source?.baseSha).toBeUndefined();
+
+      setPRCommandRuntimeForTests(createFakePRRuntime().runtime);
+      const failed = await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--pr", url], {}, workDir);
+      expect(failed.code).toBe(0);
+      expect(failed.stderr).toContain("could not read the PR's head commit");
+      expect(loadGuide("github.com__acme__widgets", failed.stdout!.trim())?.headSha).toBeUndefined();
+
+      expect((await runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--head", "zz"], {}, workDir)).code).toBe(2);
+      expect((await runGuideCli(["import", "--snapshot", "x.json", "--head", "abc1234"], {}, workDir)).code).toBe(2);
+    });
+
+    test("ranges: one file in two chapters with their own hunks imports; overlaps, a missing hunk and a double whole-file placement are refused", async () => {
+      const patch =
+        "diff --git a/src/big.ts b/src/big.ts\n--- a/src/big.ts\n+++ b/src/big.ts\n@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -20,2 +20,2 @@\n-x\n+y\n z\n";
+      writeFileSync(join(workDir, "guide.patch"), patch);
+      const chapter = (title: string, ranges?: unknown) => ({ title, overview: "o", diffs: [{ file: "src/big.ts", summary: "s", ...(ranges ? { ranges } : {}) }] });
+      const run = async (sections: unknown[]) => {
+        writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, sections }));
+        return runGuideCli(["import", "--guide", "guide.json", "--patch", "guide.patch", "--head", "abc1234"], {}, workDir);
+      };
+      const first = [{ side: "new", start: 1, end: 2 }];
+      const second = [{ side: "new", start: 20, end: 21 }];
+      expect((await run([chapter("One", first), chapter("Two", second)])).code).toBe(0);
+      const overlap = await run([chapter("One", first), chapter("Two", [{ side: "new", start: 2, end: 2 }])]);
+      expect(overlap.code).toBe(1);
+      expect(overlap.stderr).toContain("overlap");
+      const outside = await run([chapter("One", [{ side: "new", start: 5, end: 8 }])]);
+      expect(outside.code).toBe(1);
+      expect(outside.stderr).toContain("not inside one hunk");
+      const twice = await run([chapter("One"), chapter("Two")]);
+      expect(twice.code).toBe(1);
+      expect(twice.stderr).toContain("only once");
+      const mixed = await run([chapter("One"), chapter("Two", second)]);
+      expect(mixed.code).toBe(1);
+    });
+
+    test("export and share refuse a guide with ranges (version 6)", async () => {
+      const patch = "diff --git a/src/big.ts b/src/big.ts\n--- a/src/big.ts\n+++ b/src/big.ts\n@@ -1 +1 @@\n-a\n+b\n";
+      writeFileSync(join(workDir, "guide.patch"), patch);
+      writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, sections: [{ title: "S", overview: "o", diffs: [{ file: "src/big.ts", summary: "s", ranges: [{ side: "new", start: 1, end: 1 }] }] }] }));
+      const res = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch", "--out", "-"], {}, workDir);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain("version 6");
+      const shared = await runGuideCli(["share", "--guide", "guide.json", "--patch", "guide.patch"], { PLANNOTATOR_SHARE: "enabled" }, workDir);
+      expect(shared.code).toBe(1);
     });
 
     test("import --pr of a snapshot without a PR stores no head, so the PR review does not show it as moved", async () => {

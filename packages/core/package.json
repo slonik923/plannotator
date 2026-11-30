@@ -16,6 +16,7 @@
     "./package-changes-npm": "./package-changes-npm.ts",
     "./guide": "./guide.ts",
     "./guide-format": "./guide-format.ts",
+    "./guide-notes": "./guide-notes.ts",
     "./guide-prompt": "./guide-prompt.ts",
     "./guide-links": "./guide-links.ts",
     "./guide-builder": "./guide-builder.ts",

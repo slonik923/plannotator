@@ -272,3 +272,61 @@ export function isLineRangeInPatch(
   }
   return false;
 }
+
+/** A span of lines on one side of a file's diff, numbered as the hunk headers number that side (inclusive). */
+export interface DiffLineRange {
+  side: "old" | "new";
+  start: number;
+  end: number;
+}
+
+/**
+ * A file's diff cut down to the hunks that overlap `ranges`. The file header and each kept hunk's rows stay as they
+ * are, so line numbers and anchors still line up. Returns the file itself when every hunk is kept, and also when no
+ * hunk overlaps (the file moved on since the ranges were written: show it whole rather than empty).
+ */
+export function sliceDiffFileToRanges(file: DiffFile, ranges: readonly DiffLineRange[]): DiffFile {
+  if (ranges.length === 0) return file;
+  const rows = file.patch.split("\n");
+  const starts: number[] = [];
+  rows.forEach((row, i) => {
+    if (HUNK_HEADER.test(row)) starts.push(i);
+  });
+  if (starts.length === 0) return file;
+  const kept = starts.flatMap((from, k) => {
+    const header = HUNK_HEADER.exec(rows[from])!;
+    const overlaps = ranges.some((range) => {
+      const base = Number(header[range.side === "old" ? 1 : 3]);
+      const count = Number(header[range.side === "old" ? 2 : 4] ?? "1");
+      if (count === 0) return false;
+      return range.start <= base + count - 1 && range.end >= base;
+    });
+    return overlaps ? [rows.slice(from, k + 1 < starts.length ? starts[k + 1] : rows.length)] : [];
+  });
+  if (kept.length === 0 || kept.length === starts.length) return file;
+  const body = [...rows.slice(0, starts[0]), ...kept.flat()];
+  // The last row of a patch is the empty one after its final newline; a cut that ends elsewhere restores it.
+  if (body.at(-1) !== "" && rows.at(-1) === "") body.push("");
+  const patch = body.join("\n");
+  return { ...file, patch, ...countPatchChanges(patch) };
+}
+
+/**
+ * A short fingerprint of what a file's patch changes: its hunks, not the `index` line before them (which moves when
+ * the base does though the change does not). Two patches of one file with the same hunks have the same fingerprint.
+ */
+export function hashPatchHunks(patch: string): string {
+  const at = patch.search(/^@@ /m);
+  const text = at < 0 ? "" : patch.slice(at);
+  // cyrb53: small, deterministic across runtimes, no crypto needed for a changed/unchanged question.
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+}

@@ -116,6 +116,7 @@ async function renderView(
     engineLabel?: string;
     fitFileHeights?: boolean;
     showReviewed?: boolean;
+    onToggleReviewed?: (index: number) => void;
   } = {},
 ) {
   const Harness = () => {
@@ -129,7 +130,7 @@ async function renderView(
         <GuideView
           guide={guide}
           reviewed={guide.reviewed}
-          onToggleReviewed={() => {}}
+          onToggleReviewed={options.onToggleReviewed ?? (() => {})}
           focusedFile={focusedFile}
           onFocusFile={handleFocusFile}
           onRegenerate={options.onRegenerate}
@@ -1018,5 +1019,159 @@ describe('GuideView bare (the Inbox PR page)', () => {
     } finally {
       strip.remove();
     }
+  });
+});
+
+describe('GuideView scroll after Reviewed', () => {
+  const twoChapters = (reviewed: boolean[]) =>
+    makeGuide({
+      sections: [
+        { title: 'One', overview: 'First.', diffs: [{ file: 'a.ts', summary: 'A.' }] },
+        { title: 'Two', overview: 'Second.', diffs: [{ file: 'b.ts', summary: 'B.' }] },
+      ],
+      reviewed,
+    });
+  const tick = (index: number) =>
+    host!.querySelectorAll('[data-guide-section]')[index]!.querySelector('button[title="Mark as reviewed"], button[title="Un-mark as reviewed"], button[aria-label="Un-mark as reviewed"], button[aria-label="Mark as reviewed"]') as HTMLButtonElement;
+  const frames = () => act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+
+  test.skipIf(!hasDom)('marking reviewed scrolls the next chapter to the top of the scroller', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const calls: Array<{ section: string | null; options: unknown }> = [];
+    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
+      calls.push({ section: this.getAttribute('data-guide-section'), options });
+    };
+    try {
+      await renderView(twoChapters([false, false]), { onToggleReviewed: () => {}, state: makeState({ files: [makeFile('a.ts'), makeFile('b.ts')] }) });
+      await act(async () => tick(0).click());
+      await frames();
+      const jump = calls.find((call) => call.section === '1');
+      expect(jump).toBeDefined();
+      // Instant: a smooth scroll is cancelled halfway by the layout moving under it (alignChapterTop).
+      expect(jump!.options).toMatchObject({ block: 'start', behavior: 'instant' });
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  test.skipIf(!hasDom)('un-ticking moves nothing (reduced motion too)', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const originalMatchMedia = window.matchMedia;
+    const calls: Array<{ section: string | null; options: unknown }> = [];
+    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
+      calls.push({ section: this.getAttribute('data-guide-section'), options });
+    };
+    window.matchMedia = ((query: string) => ({ matches: query.includes('reduce'), media: query })) as unknown as typeof window.matchMedia;
+    try {
+      await renderView(twoChapters([false, false]), { state: makeState({ files: [makeFile('a.ts'), makeFile('b.ts')] }) });
+      await act(async () => tick(0).click());
+      await frames();
+      expect(calls.find((call) => call.section === '1')!.options).toMatchObject({ behavior: 'instant' });
+      calls.length = 0;
+      await renderView(twoChapters([true, false]), { state: makeState({ files: [makeFile('a.ts'), makeFile('b.ts')] }) });
+      await act(async () => tick(0).click());
+      await frames();
+      expect(calls).toHaveLength(0);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+});
+
+describe('GuideView chapters that point at hunks (ranges)', () => {
+  const THREE_HUNKS =
+    'diff --git a/big.ts b/big.ts\n--- a/big.ts\n+++ b/big.ts\n' +
+    '@@ -1,2 +1,2 @@\n-a1\n+b1\n c1\n' +
+    '@@ -20,2 +20,2 @@\n-a2\n+b2\n c2\n' +
+    '@@ -40,2 +40,2 @@\n-a3\n+b3\n c3\n';
+  const bigFile = (): DiffFile => ({ path: 'big.ts', patch: THREE_HUNKS, additions: 3, deletions: 3, status: 'modified' });
+  const twoChapters = (): CodeGuideData =>
+    makeGuide({
+      sections: [
+        { title: 'Early', overview: 'e', diffs: [{ file: 'big.ts', summary: 'first', ranges: [{ side: 'new', start: 1, end: 2 }] }] },
+        { title: 'Late', overview: 'l', diffs: [{ file: 'big.ts', summary: 'last', ranges: [{ side: 'new', start: 40, end: 41 }] }] },
+      ],
+      reviewed: [false, false],
+    });
+  const patchesSeen = () => latestCodeViewProps.map((p) => (p.files as DiffFile[])[0]!.patch);
+
+  test('resolve: a file with two ranged placements resolves to two cards; a whole placement beside them is dropped', () => {
+    const guide = makeGuide({
+      sections: [
+        { title: 'A', overview: '', diffs: [{ file: 'big.ts', ranges: [{ side: 'new', start: 1, end: 2 }] }] },
+        { title: 'B', overview: '', diffs: [{ file: 'big.ts', ranges: [{ side: 'new', start: 40, end: 41 }] }, { file: 'big.ts' }] },
+      ],
+      reviewed: [false, false],
+    });
+    const resolved = resolveGuideSectionFiles(guide, [bigFile()]);
+    expect(resolved.sectionFiles.map((cards) => cards.length)).toEqual([1, 1]);
+    expect(resolved.sectionFiles[0]![0]!.cardKey).toBe('big.ts#new:1-2');
+    expect(resolved.sectionFiles[0]![0]!.patch).not.toContain('@@ -20');
+    expect(resolved.sectionFiles[1]![0]!.patch).toContain('@@ -40,2 +40,2 @@');
+    expect(resolved.sectionFiles[1]![0]!.patch).not.toContain('@@ -1,2');
+  });
+
+  test.skipIf(!hasDom)('a ranged ref shows only the hunks that overlap its ranges, headers kept', async () => {
+    await renderView(makeGuide({
+      sections: [{ title: 'Late', overview: '', diffs: [{ file: 'big.ts', ranges: [{ side: 'new', start: 20, end: 21 }] }] }],
+      reviewed: [false],
+    }), { state: makeState({ files: [bigFile()] }) });
+    const seen = patchesSeen();
+    expect(seen.length).toBeGreaterThan(0);
+    for (const patch of seen) {
+      expect(patch).toContain('@@ -20,2 +20,2 @@');
+      expect(patch).not.toContain('@@ -1,2 +1,2 @@');
+      expect(patch).not.toContain('@@ -40,2');
+    }
+  });
+
+  test.skipIf(!hasDom)('one file shows in two chapters: two shells with their own keys, each with its own hunks', async () => {
+    await renderView(twoChapters(), { state: makeState({ files: [bigFile()] }) });
+    const shells = [...host!.querySelectorAll('[data-guide-file-shell]')];
+    expect(shells.map((shell) => shell.getAttribute('data-guide-file-shell'))).toEqual(['big.ts#new:1-2', 'big.ts#new:40-41']);
+    expect(shells.every((shell) => shell.getAttribute('data-guide-file-path') === 'big.ts')).toBe(true);
+    const seen = new Set(patchesSeen());
+    expect([...seen].some((p) => p.includes('@@ -1,2') && !p.includes('@@ -40'))).toBe(true);
+    expect([...seen].some((p) => p.includes('@@ -40,2') && !p.includes('@@ -1,2'))).toBe(true);
+    // The chip says which lines the chapter holds, and the file name stays whole.
+    const chips = [...host!.querySelectorAll('[data-guide-chip-ranges]')].map((el) => el.textContent);
+    expect(chips).toEqual(['L1–2', 'L40–41']);
+  });
+
+  test.skipIf(!hasDom)('a chip reveals the chapter whose ranges hold it, not the file\'s first card', async () => {
+    await renderView(twoChapters(), { state: makeState({ files: [bigFile()] }) });
+    latestCodeViewProps = [];
+    const chips = [...host!.querySelectorAll<HTMLButtonElement>('button[title^="big.ts"]')];
+    expect(chips).toHaveLength(2);
+    await act(async () => chips[1]!.click());
+    const targeted = latestCodeViewProps.filter((p) => p.fileScrollTarget != null).map((p) => (p.files as DiffFile[])[0]!.patch);
+    expect(targeted.length).toBeGreaterThan(0);
+    expect(targeted.every((patch) => patch.includes('@@ -40,2') && !patch.includes('@@ -1,2'))).toBe(true);
+  });
+
+  test.skipIf(!hasDom)('a host reveal that comes back as a path alone keeps the line this chain asked for', async () => {
+    const asked: Array<[string, unknown]> = [];
+    let setReveal: (target: { path: string; token: number }) => void = () => {};
+    const Wrapper = () => {
+      const [reveal, set] = React.useState<{ path: string; token: number } | null>(null);
+      setReveal = set;
+      const state = makeState({ files: [bigFile()], guideRevealFile: reveal, onGuideRevealFile: ((path: string, line?: unknown) => { asked.push([path, line]); set({ path, token: 1 }); }) as never });
+      return (
+        <GuideHostProvider value={state}>
+          <GuideView guide={twoChapters()} reviewed={[false, false]} onToggleReviewed={() => {}} focusedFile={null} onFocusFile={() => {}} />
+        </GuideHostProvider>
+      );
+    };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => { root = createRoot(host!); root.render(<Wrapper />); });
+    void setReveal;
+    latestCodeViewProps = [];
+    await act(async () => [...host!.querySelectorAll<HTMLButtonElement>('button[title^="big.ts"]')][1]!.click());
+    expect(asked[0]).toEqual(['big.ts', { side: 'new', line: 40 }]);
+    const targeted = latestCodeViewProps.filter((p) => p.fileScrollTarget != null).map((p) => (p.files as DiffFile[])[0]!.patch);
+    expect(targeted.length).toBeGreaterThan(0);
+    expect(targeted.every((patch) => patch.includes('@@ -40,2'))).toBe(true);
   });
 });

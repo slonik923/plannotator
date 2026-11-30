@@ -15,7 +15,7 @@ import {
   type GuideSnapshot,
   type GuideSnapshotV1,
 } from "./guide-format";
-import { FIXTURE_PATCH_TS_JSON, FIXTURE_V1_LOCAL, FIXTURE_V1_PR, FIXTURE_V2_HTML, FIXTURE_V2_OVERVIEW, GUIDE_SNAPSHOT_FIXTURES } from "./guide-format-fixtures";
+import { FIXTURE_PATCH_TS_JSON, FIXTURE_V1_LOCAL, FIXTURE_V1_PR, FIXTURE_V2_HTML, FIXTURE_V2_OVERVIEW, FIXTURE_V6_RANGES, GUIDE_SNAPSHOT_FIXTURES } from "./guide-format-fixtures";
 import { checkGuideNotes } from "./guide-notes";
 
 const VIEWER = {
@@ -508,4 +508,57 @@ describe("format version 6: how closely to read a chapter", () => {
       if (!parsed.ok) expect(parsed.error.path.startsWith("$.guide.sections[0].attention")).toBe(true);
     });
   }
+});
+
+describe("format version 6: head commit and ranges", () => {
+  const doc = () => JSON.parse(JSON.stringify(FIXTURE_V6_RANGES));
+  const refused = (mutate: (d: any) => void) => {
+    const d = doc();
+    mutate(d);
+    return parseGuideSnapshot(d);
+  };
+
+  test("reads headSha, baseSha and ranges back exactly", () => {
+    const parsed = parseGuideSnapshot(doc());
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.value.source.headSha).toBe(FIXTURE_V6_RANGES.source.headSha);
+    expect(parsed.value.source.baseSha).toBe(FIXTURE_V6_RANGES.source.baseSha);
+    expect(parsed.value.guide.sections[1]!.diffs[0]!.ranges).toEqual([{ side: "new", start: 20, end: 22 }]);
+  });
+
+  test("a guide with ranges, or a source with a base sha, builds version 6; neither stays as before", () => {
+    const { reviewed, ...guide } = FIXTURE_V6_RANGES.guide;
+    const pieces = { guide, reviewed, review: { ...FIXTURE_V6_RANGES.review, source: { kind: "local" as const } } };
+    expect(buildGuideSnapshot(pieces).version).toBe(6);
+    const plain = { ...guide, sections: guide.sections.map((s) => ({ ...s, diffs: s.diffs.map(({ ranges: _r, ...ref }) => ref) })) };
+    expect(buildGuideSnapshot({ ...pieces, guide: plain }).version).toBe(1);
+    const withBase = buildGuideSnapshot({ ...pieces, guide: plain, review: { ...pieces.review, source: { kind: "local" as const, baseSha: "abc1234" } } });
+    expect(withBase.version).toBe(6);
+  });
+
+  test("ranges and baseSha are refused below version 6", () => {
+    for (const version of [1, 2, 3, 4, 5]) expect(refused((d) => { d.version = version; delete d.source.baseSha; }).ok).toBe(false);
+    for (const version of [1, 5]) expect(refused((d) => { d.version = version; d.guide.sections.forEach((s: any) => s.diffs.forEach((r: any) => delete r.ranges)); }).ok).toBe(false);
+  });
+
+  test("refuses a range outside every hunk, or across two", () => {
+    expect(refused((d) => { d.guide.sections[0].diffs[0].ranges = [{ side: "new", start: 5, end: 8 }]; }).ok).toBe(false);
+    expect(refused((d) => { d.guide.sections[0].diffs[0].ranges = [{ side: "new", start: 3, end: 21 }]; }).ok).toBe(false);
+  });
+
+  test("refuses overlapping ranges for one file, and the same file twice without ranges", () => {
+    const overlap = refused((d) => { d.guide.sections[1].diffs[0].ranges = [{ side: "new", start: 2, end: 2 }]; });
+    expect(overlap.ok).toBe(false);
+    const twice = refused((d) => { for (const s of d.guide.sections) delete s.diffs[0].ranges; });
+    expect(twice.ok).toBe(false);
+    const wholeAndRanged = refused((d) => { delete d.guide.sections[0].diffs[0].ranges; });
+    expect(wholeAndRanged.ok).toBe(false);
+  });
+
+  test("refuses malformed ranges", () => {
+    for (const ranges of [[], "x", [{ side: "left", start: 1, end: 2 }], [{ side: "new", start: 0, end: 2 }], [{ side: "new", start: 3, end: 1 }], [{ side: "new", start: 1, end: 2, extra: 1 }]]) {
+      expect(refused((d) => { d.guide.sections[0].diffs[0].ranges = ranges; }).ok).toBe(false);
+    }
+  });
 });

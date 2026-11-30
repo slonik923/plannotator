@@ -1,4 +1,4 @@
-import type { GuideDiffNote } from './guide-notes';
+import type { GuideDiffNote, GuideDiffRange } from './guide-notes';
 
 /** Cap on reviewer-supplied extra guide instructions (#1265): the freeform
  *  text appended to the organizer methodology at launch. The real ceiling is
@@ -33,6 +33,10 @@ export interface GuideDiffRef {
   /** The author's notes on lines of this file (code review in the Inbox; snapshot format version 4, written only
    *  when a note exists). Each sits inside one hunk. Readers that do not know them show the file as before. */
   notes?: GuideDiffNote[];
+  /** The parts of the file this chapter is about (snapshot format version 6, written only when set). Each lies inside
+   *  one hunk. Absent: the whole file, which then belongs to this chapter alone. A file may appear in several
+   *  chapters when each one's ranges are its own. Readers that do not know ranges show the whole file. */
+  ranges?: GuideDiffRange[];
 }
 
 export interface GuideSection {
@@ -136,4 +140,14 @@ export type SavedGuideWhere = "diff" | "target" | "other";
  *  `saved` is set when the guide is persisted on disk (autosaved live job, or a
  *  `saved:{id}` load); `moved` is set only on `saved:` loads whose stored head
  *  sha differs from the head currently under review. */
-export type CodeGuideData = CodeGuideOutput & { reviewed: boolean[]; saved?: boolean; moved?: boolean };
+export type CodeGuideData = CodeGuideOutput & { reviewed: boolean[]; saved?: boolean; moved?: boolean; writtenFor?: GuideWrittenFor };
+
+/** What a saved guide was written for: its commit, and a fingerprint of each guide file's patch then
+ *  (`hashPatchHunks`), so a review at another head can say how many of those files have changed since. Per diff,
+ *  once a guide spans several PRs. */
+export interface GuideWrittenFor {
+  headSha: string;
+  baseSha?: string;
+  /** File path -> fingerprint of its hunks in the patch the guide was written against. Empty when that patch was not kept. */
+  patchHashes: Record<string, string>;
+}

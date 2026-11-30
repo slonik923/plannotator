@@ -6,6 +6,7 @@ import { isNoteAnnotation, KNOWN_NOTE_KINDS, noteGroup, type NoteGroup, type Not
 import { NoteStatusChip } from '../NoteParts';
 import { TextLinkOriginProvider } from '../TextLinks';
 import { renderInlineMarkdown } from '@plannotator/guide-viewer/renderInlineMarkdown';
+import type { GuideDiffRange } from '@plannotator/core/guide-notes';
 
 export interface ChapterNoteGroup {
   /** The kind (`''` for a note with none). */
@@ -22,11 +23,12 @@ export function groupChapterNotes(
   annotations: readonly CodeAnnotation[],
   chapterFiles: readonly string[],
   group?: NoteGroup,
+  chapterRanges?: ReadonlyMap<string, readonly GuideDiffRange[]>,
 ): ChapterNoteGroup[] {
   const files = new Set(chapterFiles);
   const fileOrder = new Map(chapterFiles.map((file, i) => [file, i]));
   const notes = annotations
-    .filter((a) => isNoteAnnotation(a) && files.has(a.filePath) && (!group || noteGroup(a) === group))
+    .filter((a) => isNoteAnnotation(a) && files.has(a.filePath) && noteInChapterRanges(a, chapterRanges?.get(a.filePath)) && (!group || noteGroup(a) === group))
     .sort((a, b) =>
       (fileOrder.get(a.filePath) ?? 0) - (fileOrder.get(b.filePath) ?? 0) || a.lineStart - b.lineStart,
     );
@@ -40,6 +42,16 @@ export function groupChapterNotes(
   const known = KNOWN_NOTE_KINDS.filter((kind) => byKind.has(kind));
   const others = [...byKind.keys()].filter((kind) => !(KNOWN_NOTE_KINDS as readonly string[]).includes(kind));
   return [...known, ...others].map((kind) => ({ kind, notes: byKind.get(kind)! }));
+}
+
+/**
+ * A chapter that holds only parts of a file (ranges) lists only the notes inside them: a note on lines the chapter
+ * holds, on its side. A note on the whole file, or on no line, belongs to the chapter that holds the file whole.
+ */
+function noteInChapterRanges(note: CodeAnnotation, ranges: readonly GuideDiffRange[] | undefined): boolean {
+  if (!ranges || ranges.length === 0) return true;
+  if ((note.scope ?? 'line') !== 'line' || note.lineStart <= 0) return false;
+  return ranges.some((r) => r.side === note.side && note.lineStart <= r.end && note.lineEnd >= r.start);
 }
 
 function noteLocation(note: CodeAnnotation): string {
@@ -99,12 +111,14 @@ export const GuideChapterNotes: React.FC<{
   hiddenNoteIds?: ReadonlySet<string>;
   /** Each note's status from the comments made of it; a click on it goes to the comment. */
   statuses?: ReadonlyMap<string, NoteStatus>;
-}> = ({ annotations, chapterFiles, onReveal, hiddenNoteIds, statuses }) => {
+  /** A file the chapter holds only in parts: its ranges. Notes outside them are not the chapter's. */
+  chapterRanges?: ReadonlyMap<string, readonly GuideDiffRange[]>;
+}> = ({ annotations, chapterFiles, onReveal, hiddenNoteIds, statuses, chapterRanges }) => {
   const shown = { reviewShowNotes: useConfigValue('reviewShowNotes'), reviewShowUsedBy: useConfigValue('reviewShowUsedBy') };
   const sections = React.useMemo(
-    () => SECTIONS.map((section) => ({ ...section, groups: groupChapterNotes(annotations, chapterFiles, section.group) }))
+    () => SECTIONS.map((section) => ({ ...section, groups: groupChapterNotes(annotations, chapterFiles, section.group, chapterRanges) }))
       .filter((section) => section.groups.length > 0),
-    [annotations, chapterFiles],
+    [annotations, chapterFiles, chapterRanges],
   );
   if (sections.length === 0) return null;
   return (

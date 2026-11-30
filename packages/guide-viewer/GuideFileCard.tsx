@@ -5,6 +5,7 @@ import { FileKindIcon } from './FileKindIcon';
 import { useGuideHost } from './host';
 import { renderInlineMarkdown } from './renderInlineMarkdown';
 import { useGuideFileWindow } from './GuideViewportManager';
+import { cardKeyOf, type GuideCardFile } from './cards';
 
 /** The tallest a file's box grows: a longer diff scrolls inside it. */
 const MAX_DIFF_HEIGHT = 620;
@@ -89,12 +90,13 @@ function estimateFitDiffHeight(patch: string, diffStyle: 'split' | 'unified' = '
 }
 
 interface GuideFileCardProps {
-  file: DiffFile;
+  /** A whole file, or one chapter's cut of it (a ranged placement). */
+  file: GuideCardFile;
   summary?: string;
   /** The file's kind: a generated file starts folded, a test shows the flask while unmounted. */
   kind?: FileKind;
   focused: boolean;
-  revealTarget: { filePath: string; token: number } | null;
+  revealTarget: { filePath: string; token: number; cardKey?: string } | null;
   onActivate: (filePath: string) => void;
   /**
    * Size the box to the diff's content (GuideView `fitFileHeights`: the Inbox), with no limit and no scroller of its
@@ -118,6 +120,9 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   onActivate,
   fitContent = false,
 }) => {
+  // A file a guide shows in several chapters is several cards: the window, the shell and a reveal tell them apart by
+  // the path plus the chapter's ranges (the path alone for a whole file).
+  const cardKey = cardKeyOf(file);
   const { DiffRenderer, getDiffRendererProps, renderFileActions, diffStyle, opensWholeFiles, collapseAll, flushFiles } = useGuideHost();
   // A flush host's box (host `flushFiles`) has no border or padding: it holds the renderer's height and nothing more.
   const flush = fitContent && !!flushFiles;
@@ -145,7 +150,7 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   // A file whose gap was opened stays mounted: the viewer holds the opened lines, and leaving the outer window would
   // close them, shrink the box under the reader and read the file again. A mounted viewer draws only rows near the viewport.
   const [opened, setOpened] = useState(false);
-  const { mounted, register, requestMount, jumpTo } = useGuideFileWindow(file.path, focused || opened);
+  const { mounted, register, requestMount, jumpTo } = useGuideFileWindow(cardKey, focused || opened);
   const diffHeight = useMemo(
     () =>
       fitContent
@@ -205,9 +210,11 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
     }
     applyMeasured(next);
   }, [applyMeasured, stopWaiting, boxChrome]);
-  const target = revealTarget?.filePath === file.path ? revealTarget : null;
+  const target = revealTarget?.filePath === file.path && (revealTarget.cardKey === undefined || revealTarget.cardKey === cardKey) ? revealTarget : null;
   const rendererTarget =
-    target && !(overriddenReveal?.filePath === target.filePath && overriddenReveal.token === target.token) ? target : null;
+    target && !(overriddenReveal?.filePath === target.filePath && overriddenReveal.token === target.token)
+      ? { filePath: target.filePath, token: target.token }
+      : null;
   // Folded: the header alone (a flush box has no padding around it).
   const collapsedHeight = flush ? COLLAPSED_HEIGHT - 16 : COLLAPSED_HEIGHT + (fitContent ? FIT_BOX_CHROME - 16 : 0);
   const renderedHeight = collapsed
@@ -286,7 +293,8 @@ export const GuideFileCard: React.FC<GuideFileCardProps> = ({
   return (
     <div
       ref={register}
-      data-guide-file-shell={file.path}
+      data-guide-file-shell={cardKey}
+      data-guide-file-path={file.path}
       // Folded or not, on the box whether or not the file is drawn yet (a generated file starts folded): what the Inbox's
       // review keys read to pass over a folded file.
       data-guide-file-folded={collapsed ? 'true' : 'false'}

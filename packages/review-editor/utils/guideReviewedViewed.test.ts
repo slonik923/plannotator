@@ -45,3 +45,18 @@ describe('sectionsWithAllFilesViewed (#2244)', () => {
     expect(sectionsWithAllFilesViewed(sections, inDiff, new Set(['a.ts', 'gone.ts']))).toEqual(new Set([0]));
   });
 });
+
+describe('a file held in parts by several chapters (ranges)', () => {
+  const part = (file: string, start: number) => ({ title: 't', overview: '', diffs: [{ file, ranges: [{ side: 'new' as const, start, end: start + 2 }] }] });
+  const sections = [part('a.ts', 1), part('a.ts', 40), section('b.ts')];
+
+  test('the file is viewed only when all of its cards are reviewed', () => {
+    expect(filesViewedByTickingSection(sections, [false, false, false], 0, inDiff)).toEqual([]);
+    expect(filesViewedByTickingSection(sections, [true, false, false], 1, inDiff)).toEqual(['a.ts']);
+    expect(filesViewedByTickingSection(sections, [false, true, false], 0, inDiff)).toEqual(['a.ts']);
+  });
+
+  test('a chapter is complete when its file is viewed', () => {
+    expect([...sectionsWithAllFilesViewed(sections, inDiff, new Set(['a.ts']))].sort()).toEqual([0, 1]);
+  });
+});

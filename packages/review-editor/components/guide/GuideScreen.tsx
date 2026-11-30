@@ -19,6 +19,9 @@ import type { GuideGlobalComments } from '@plannotator/guide-viewer/host';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
 import { filesViewedByTickingSection, sectionsWithAllFilesViewed } from '../../utils/guideReviewedViewed';
+import { guideHeadChange } from '../../utils/guideHeadChange';
+import { chapterRangesOf } from '../../utils/chapterRanges';
+import { GuideHeadBanner } from './GuideHeadBanner';
 import { resumeFile } from '../../utils/guidesListModel';
 
 interface GuideScreenProps {
@@ -377,6 +380,7 @@ function ActiveGuide({
     () => guide?.sections.map((section) => section.diffs.map((ref) => ref.file)),
     [guide],
   );
+  const chapterRanges = useMemo(() => guide?.sections.map((section) => chapterRangesOf(section.diffs)), [guide]);
 
   const handleFixOutput = async () => {
     if (!failedJob || repairing) return;
@@ -475,14 +479,16 @@ function ActiveGuide({
     );
   }
 
+  const headChange = guideHeadChange(guide.writtenFor, state.prMetadata?.headSha, state.files);
   const engine = jobs.find((j) => j.id === jobId)?.engine;
   const model = jobs.find((j) => j.id === jobId)?.model;
 
   return (
     <div className="w-full">
       {failureStrip}
+      {headChange && <GuideHeadBanner change={headChange} />}
       {barSlot && createPortal(<GuideDiffControls collapseAll={collapseAll} onCollapseAll={() => setCollapseAll(nextGuideCollapseAll)} />, barSlot)}
-      <ReviewGuideHost globalComments={globalComments} collapseAll={collapseAll ?? undefined} chapterFiles={chapterFiles}>
+      <ReviewGuideHost globalComments={globalComments} collapseAll={collapseAll ?? undefined} chapterFiles={chapterFiles} chapterRanges={chapterRanges}>
         <GuideView
           guide={guide}
           reviewed={reviewed}

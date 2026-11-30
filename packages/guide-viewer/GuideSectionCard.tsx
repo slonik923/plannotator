@@ -1,12 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { GuideSection } from '@plannotator/core/guide';
+import { guideFileKey, guideRangesLabel, guideRangesShortLabel } from '@plannotator/core/guide-notes';
 import { fileKind, groupByFileKind, type FileKind } from '@plannotator/core/file-kind';
 import type { DiffFile } from './types';
 import { FILE_KIND_LABELS, FileKindIcon } from './FileKindIcon';
 import { renderMarkdownProse } from './renderMarkdownProse';
 import type { GuideLinkRenderer } from './renderInlineMarkdown';
 import { useGuideHost } from './host';
+import { cardKeyOf, type GuideCardFile, type GuideRevealLine } from './cards';
+import { middleTruncateDirectory } from './middleTruncate';
 import { GuideFileCard } from './GuideFileCard';
 import { GuideAttentionCard, GuideAttentionChip } from './GuideAttention';
 import { GuideTextOriginContext } from './renderInlineMarkdown';
@@ -27,14 +30,50 @@ function Checkbox({ checked }: { checked: boolean }) {
   );
 }
 
+/**
+ * The directory part of a chip, cut from the middle to the room it has (the file name beside it is never cut). Rows
+ * are monospace, so the room in characters is the width over the font's advance; unmeasured (no layout), it is shown whole.
+ */
+function ChipDirectory({ directory }: { directory: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [chars, setChars] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const width = el.clientWidth;
+      if (!width) return setChars(null);
+      const size = parseFloat(getComputedStyle(el).fontSize) || 10;
+      // One character of margin: the advance is an estimate, and the clip below is the last resort.
+      setChars(Math.max(0, Math.floor(width / (size * 0.6)) - 1));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <span ref={ref} data-guide-chip-dir="" className="min-w-0 flex-1 overflow-hidden whitespace-nowrap font-mono text-[10px] text-muted-foreground/60">
+      {chars === null ? directory : middleTruncateDirectory(directory, chars)}
+    </span>
+  );
+}
+
 function FileChip({
   filePath,
+  rangesLabel,
+  rangesShort,
   summary,
   file,
   active,
   onClick,
 }: {
   filePath: string;
+  /** "L12–48": which lines of the file this chip's chapter holds; stays visible whatever the path does. */
+  rangesLabel?: string;
+  /** The chip's own short form of `rangesLabel` ("L12–48 +3"); the whole label stays in the title. */
+  rangesShort?: string;
   summary?: string;
   file: DiffFile | undefined;
   active: boolean;
@@ -43,23 +82,46 @@ function FileChip({
   const slash = filePath.lastIndexOf('/');
   const name = slash >= 0 ? filePath.slice(slash + 1) : filePath;
   const dir = slash >= 0 ? filePath.slice(0, slash) : '';
+  // The full path on hover (title) and on keyboard focus, where a title never shows.
+  const [tip, setTip] = useState<{ left: number; top: number } | null>(null);
+  const full = rangesLabel ? `${filePath} · ${rangesLabel}` : filePath;
   return (
     <button
       type="button"
       onClick={onClick}
+      onFocus={(event) => {
+        let visible = true;
+        try {
+          visible = event.currentTarget.matches(':focus-visible');
+        } catch {
+          // No :focus-visible here: treat every focus as keyboard focus.
+        }
+        if (!visible) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        setTip({ left: rect.left, top: rect.bottom + 4 });
+      }}
+      onBlur={() => setTip(null)}
       className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors pointer-coarse:py-2.5 ${
         active ? 'border-primary/40 bg-primary/10' : 'border-border/50 bg-background hover:border-border'
       }`}
-      title={summary ? `${filePath}\n\n${summary}` : filePath}
+      title={summary ? `${full}\n\n${summary}` : full}
     >
-      <span className="truncate font-mono text-[11px] font-medium text-foreground">{name}</span>
-      {dir && <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/60">{dir}</span>}
+      {/* The name keeps its whole text: the directory gives way first (cut in its middle), then the name only when it
+          alone is wider than the row. The ranges sit after the directory, short. */}
+      <span data-guide-chip-name="" className="min-w-0 max-w-full shrink-0 truncate font-mono text-[11px] font-medium text-foreground">{name}</span>
+      {dir ? <ChipDirectory directory={dir} /> : <span className="flex-1" />}
+      {rangesLabel && <span data-guide-chip-ranges="" className="flex-shrink-0 whitespace-nowrap font-mono text-[10px] text-muted-foreground">{rangesShort ?? rangesLabel}</span>}
       {!file ? (
         <span className="flex-shrink-0 font-mono text-[9px] uppercase tracking-wider text-muted-foreground/50">outdated</span>
       ) : (
         <span className="ml-auto flex-shrink-0 font-mono text-[10px]">
           {file.additions > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{file.additions}</span>}
           {file.deletions > 0 && <span className="ml-1 text-red-600/80 dark:text-red-400/80">-{file.deletions}</span>}
+        </span>
+      )}
+      {tip && (
+        <span role="tooltip" data-guide-chip-tip="" style={{ position: 'fixed', left: tip.left, top: tip.top }} className="pointer-events-none z-50 max-w-[90vw] break-all rounded border border-border bg-popover px-2 py-1 font-mono text-[10px] text-popover-foreground shadow-md">
+          {full}
         </span>
       )}
     </button>
@@ -250,7 +312,7 @@ function ChapterDiagram({ kind, foldId, children }: { kind: string; foldId: stri
 
 interface GuideSectionCardProps {
   section: GuideSection;
-  files: DiffFile[];
+  files: GuideCardFile[];
   index: number;
   total: number;
   /** False for the "Everything else" card: it is not one of the guide's sections, so it carries no "NN / NN". */
@@ -259,9 +321,10 @@ interface GuideSectionCardProps {
   showReviewed?: boolean;
   onToggleReviewed?: () => void;
   focusedFile: string | null;
-  revealTarget: { filePath: string; token: number } | null;
+  /** `cardKey`: the one card of the file the reveal is for, when several chapters hold it. */
+  revealTarget: { filePath: string; token: number; cardKey?: string } | null;
   onActivate: (filePath: string) => void;
-  onRequestReveal: (filePath: string) => void;
+  onRequestReveal: (filePath: string, line?: GuideRevealLine) => void;
   /** Renders guide links (`chapter:`, `code:`) in the chapter overview. */
   renderLink?: GuideLinkRenderer;
   /** Each file's box as tall as its diff (GuideView `fitFileHeights`); see GuideFileCard `fitContent`. */
@@ -302,10 +365,12 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   const chapterDiagram = section.diagram && !isCollapsed ? (host.renderChapterDiagram?.(section.diagram, index) ?? null) : null;
 
   const filesByPath = useMemo(() => new Map(host.files.map((file) => [file.path, file])), [host.files]);
-  const summaryByPath = useMemo(() => {
+  // A file a chapter holds in parts has one card, one chip and one summary per part: they go by path plus ranges.
+  const filesByKey = useMemo(() => new Map(files.map((file) => [cardKeyOf(file), file])), [files]);
+  const summaryByKey = useMemo(() => {
     const summaries = new Map<string, string>();
     for (const ref of section.diffs) {
-      if (ref.summary) summaries.set(ref.file, ref.summary);
+      if (ref.summary) summaries.set(guideFileKey(ref.file, ref.ranges), ref.summary);
     }
     return summaries;
   }, [section.diffs]);
@@ -322,7 +387,9 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   );
   const showKinds = chipGroups.length > 1;
 
-  const targetBelongsHere = revealTarget && section.diffs.some((ref) => ref.file === revealTarget.filePath)
+  const targetBelongsHere = revealTarget && (revealTarget.cardKey !== undefined
+    ? files.some((file) => cardKeyOf(file) === revealTarget.cardKey)
+    : section.diffs.some((ref) => ref.file === revealTarget.filePath))
     ? revealTarget
     : null;
 
@@ -440,20 +507,26 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
             )}
 
             {section.diffs.length > 0 && (
-              <div className="mt-5 space-y-1.5 md:min-h-[84px] md:overflow-y-auto md:overflow-x-hidden">
+              <div data-guide-file-list="" className="mt-5 space-y-1.5 md:flex-none">
                 {chipGroups.map((group) => (
                   <React.Fragment key={group.kind}>
                     {showKinds && group.kind !== 'code' && <KindSubhead kind={group.kind} count={group.items.length} />}
-                    {group.items.map((ref) => (
-                      <FileChip
-                        key={ref.file}
-                        filePath={ref.file}
-                        summary={ref.summary}
-                        file={filesByPath.get(ref.file)}
-                        active={focusedFile === ref.file}
-                        onClick={() => onRequestReveal(ref.file)}
-                      />
-                    ))}
+                    {group.items.map((ref) => {
+                      const key = guideFileKey(ref.file, ref.ranges);
+                      const start = ref.ranges?.[0];
+                      return (
+                        <FileChip
+                          key={key}
+                          filePath={ref.file}
+                          rangesLabel={ref.ranges && ref.ranges.length > 0 ? guideRangesLabel(ref.ranges) : undefined}
+                          rangesShort={ref.ranges && ref.ranges.length > 0 ? guideRangesShortLabel(ref.ranges) : undefined}
+                          summary={ref.summary}
+                          file={filesByKey.get(key) ?? filesByPath.get(ref.file)}
+                          active={focusedFile === ref.file}
+                          onClick={() => onRequestReveal(ref.file, start ? { side: start.side, line: start.start } : undefined)}
+                        />
+                      );
+                    })}
                   </React.Fragment>
                 ))}
               </div>
@@ -472,9 +545,9 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
           {orderedFiles.length > 0 ? (
             orderedFiles.map((file) => (
               <GuideFileCard
-                key={file.path}
+                key={cardKeyOf(file)}
                 file={file}
-                summary={summaryByPath.get(file.path)}
+                summary={summaryByKey.get(cardKeyOf(file))}
                 kind={fileKind(file.path, host.generatedFiles)}
                 focused={focusedFile === file.path}
                 revealTarget={targetBelongsHere}

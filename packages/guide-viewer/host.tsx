@@ -16,6 +16,8 @@ import type { DiffFile } from './types';
 export interface GuideRevealTarget {
   path: string;
   token: number;
+  /** The line the reveal is for, when the host knows it: a file that several chapters hold opens in the one whose ranges contain it. */
+  line?: { side: 'old' | 'new'; line: number };
 }
 
 /** The host's active global-search match, if it has a search. */
@@ -94,7 +96,7 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   getDiffRendererProps: (context: GuideDiffRendererContext) => P;
   /** Host-owned reveal channel (sidebar/outline jumps). Optional — the chain falls back to a local channel. */
   revealFile?: GuideRevealTarget | null;
-  onRevealFile?: (path: string) => void;
+  onRevealFile?: (path: string, line?: GuideRevealTarget['line']) => void;
   /** Host-owned global search: the active match is routed to its chapter so an offscreen file mounts first. */
   activeSearchMatch?: GuideActiveSearchMatch | null;
   /**

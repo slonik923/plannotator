@@ -117,6 +117,21 @@ describe('GuideSectionCard', () => {
     expect(host.textContent).toContain('Summary for src/file-0.ts');
   });
 
+  test.skipIf(!hasDom)('the left column file list grows to fit: no inner scroll box, the column scrolls as a whole', async () => {
+    const files = Array.from({ length: 10 }, (_, index) => makeFile(`src/file-${index}.ts`));
+    const many: GuideSection = { title: 'Many', overview: 'Long overview.', diffs: files.map((file) => ({ file: file.path })) };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(renderCard(makeState({ files }), { section: many, files, focusedFile: files[0].path }));
+    });
+    const list = host.querySelector('[data-guide-file-list]')!;
+    expect(list.className).toContain('md:flex-none');
+    expect(list.className).not.toContain('overflow');
+    expect(list.className).not.toContain('max-h');
+  });
+
   test.skipIf(!hasDom)('a reveal expands a reviewed chapter and force-targets its file CodeView', async () => {
     const file = makeFile();
     host = document.createElement('div');
@@ -368,5 +383,50 @@ describe('a chapter\'s attention (format version 6)', () => {
   test.skipIf(!hasDom)('a chapter without attention draws neither', async () => {
     const el = await mount({});
     expect(el.querySelector('[data-guide-attention]')).toBeNull();
+  });
+});
+
+describe('GuideSectionCard file chips', () => {
+  const longPath = 'shared/src/modules/grant/getGrantTrancheDates.ts';
+  const render = async (props: Partial<React.ComponentProps<typeof GuideSectionCard>>, state = makeState({ files: [makeFile(longPath)] })) => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    await act(async () => {
+      root = createRoot(host!);
+      root.render(renderCard(state, { files: [makeFile(longPath)], focusedFile: null, ...props }));
+    });
+  };
+  const chapter = (ranges?: GuideSection['diffs'][number]['ranges']): GuideSection => ({ title: 'T', overview: 'o', diffs: [{ file: longPath, ...(ranges ? { ranges } : {}) }] });
+
+  test.skipIf(!hasDom)('several ranges show as the first and a count, the whole list in the title, after the directory', async () => {
+    await render({ section: chapter([{ side: 'new', start: 1, end: 18 }, { side: 'new', start: 21, end: 27 }, { side: 'new', start: 46, end: 107 }]) });
+    const chip = host!.querySelector('button[title^="shared/"]')!;
+    expect(chip.querySelector('[data-guide-chip-ranges]')!.textContent).toBe('L1–18 +2');
+    expect(chip.getAttribute('title')).toBe(`${longPath} · L1–18, L21–27, L46–107`);
+    const order = [...chip.querySelectorAll('[data-guide-chip-name], [data-guide-chip-dir], [data-guide-chip-ranges]')].map((el) =>
+      el.hasAttribute('data-guide-chip-name') ? 'name' : el.hasAttribute('data-guide-chip-dir') ? 'dir' : 'ranges',
+    );
+    expect(order).toEqual(['name', 'dir', 'ranges']);
+    // The name never gives way before the directory.
+    expect(chip.querySelector('[data-guide-chip-name]')!.className).toContain('shrink-0');
+  });
+
+  test.skipIf(!hasDom)('the file name stays whole in its own element, the directory beside it, the range after the name', async () => {
+    await render({ section: chapter([{ side: 'new', start: 12, end: 48 }]) });
+    const chip = host!.querySelector('button[title^="shared/"]')!;
+    expect(chip.querySelector('[data-guide-chip-name]')!.textContent).toBe('getGrantTrancheDates.ts');
+    expect(chip.querySelector('[data-guide-chip-ranges]')!.textContent).toBe('L12–48');
+    expect(chip.querySelector('[data-guide-chip-dir]')!.textContent).toBe('shared/src/modules/grant');
+    expect(chip.getAttribute('title')).toBe(`${longPath} · L12–48`);
+  });
+
+  test.skipIf(!hasDom)('keyboard focus shows the full path in a tooltip, and leaving hides it', async () => {
+    await render({ section: chapter() });
+    const chip = host!.querySelector<HTMLButtonElement>('button[title^="shared/"]')!;
+    expect(host!.querySelector('[role="tooltip"]')).toBeNull();
+    await act(async () => { chip.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); chip.focus(); });
+    expect(host!.querySelector('[role="tooltip"]')?.textContent).toBe(longPath);
+    await act(async () => chip.blur());
+    expect(host!.querySelector('[role="tooltip"]')).toBeNull();
   });
 });

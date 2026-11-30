@@ -26,7 +26,8 @@ import { createHash } from "crypto";
 import { getPlannotatorDataDir } from "./data-dir";
 import { parseRemoteUrl, parseRemoteHost } from "./repo";
 import { getDisplayRepo, parsePRUrl } from "./pr-types";
-import type { CodeGuideOutput, SavedGuideListEntry, SavedGuideWhere } from "./guide";
+import type { CodeGuideOutput, GuideWrittenFor, SavedGuideListEntry, SavedGuideWhere } from "./guide";
+import { hashPatchHunks, parseDiffToFiles } from "./diff-files";
 import {
   buildGuideSnapshot,
   type GuideLaunchReview,
@@ -378,6 +379,26 @@ export function loadGuidePatch(repoKey: string, envelope: SavedGuideEnvelope): s
 }
 
 /**
+ * What a saved guide was written for: the commit it names (its source's head, else the one saved with it) and a
+ * fingerprint of each file it places, from the patch kept beside it. Nothing for a guide with no commit.
+ */
+function writtenForOf(repoKey: string, envelope: SavedGuideEnvelope): { writtenFor?: GuideWrittenFor } {
+  const headSha = envelope.review?.source.headSha ?? envelope.headSha;
+  if (!headSha) return {};
+  const placed = new Set([
+    ...envelope.guide.sections.flatMap((section) => section.diffs.map((ref) => ref.file)),
+    ...(envelope.guide.unplacedFiles ?? []),
+  ]);
+  const patchHashes: Record<string, string> = {};
+  const rawPatch = loadGuidePatch(repoKey, envelope);
+  if (rawPatch !== null) {
+    for (const file of parseDiffToFiles(rawPatch)) if (placed.has(file.path)) patchHashes[file.path] = hashPatchHunks(file.patch);
+  }
+  const baseSha = envelope.review?.source.baseSha;
+  return { writtenFor: { headSha, ...(baseSha ? { baseSha } : {}), patchHashes } };
+}
+
+/**
  * Turn a saved guide (+ its patch) into a portable snapshot. Null when the
  * guide predates portable exports (no review block / no patch on disk).
  */
@@ -692,7 +713,7 @@ export interface GuideStoreSession {
   /** Serve a saved guide as guide data (guide + reviewed + saved/moved flags). */
   getSavedGuideData(
     id: string,
-  ): Promise<(CodeGuideOutput & { reviewed: boolean[]; saved: true; moved: boolean }) | null>;
+  ): Promise<(CodeGuideOutput & { reviewed: boolean[]; saved: true; moved: boolean; writtenFor?: GuideWrittenFor }) | null>;
   /** Persist reviewed state for a saved guide (`saved:{id}` PUT). */
   updateSavedReviewed(id: string, reviewed: boolean[]): Promise<boolean>;
   /** GET /api/guides rows, newest first. */
@@ -835,7 +856,8 @@ export function createGuideStoreSession(options: GuideStoreSessionOptions): Guid
     },
 
     async getSavedGuideData(id) {
-      const envelope = loadGuide(await resolveRepoKey(), id);
+      const repoKey = await resolveRepoKey();
+      const envelope = loadGuide(repoKey, id);
       if (!envelope) return null;
       const head = await currentHeadSha();
       return {
@@ -843,6 +865,7 @@ export function createGuideStoreSession(options: GuideStoreSessionOptions): Guid
         reviewed: coerceReviewed(envelope.reviewed, envelope.guide.sections.length),
         saved: true,
         moved: isMoved(envelope.headSha, head),
+        ...writtenForOf(repoKey, envelope),
       };
     },
 

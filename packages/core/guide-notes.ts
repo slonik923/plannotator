@@ -6,7 +6,7 @@
  * extension, which vendors it) can read version 4.
  */
 
-import { isLineRangeInPatch, parseDiffToFiles } from "./diff-files";
+import { isLineRangeInPatch, parseDiffToFiles, type DiffLineRange } from "./diff-files";
 
 /** A side of a diff a note sits on: added and unchanged lines are `new`, removed lines `old`. */
 export type InboxNoteSide = "new" | "old";
@@ -104,4 +104,106 @@ export function checkGuideNotes(guide: GuideNotesInput, rawPatch: string): strin
 /** Whether a guide carries any note (it is then snapshot version 4). */
 export function guideHasNotes(guide: GuideNotesInput): boolean {
   return guide.sections.some((section) => section.diffs.some((ref) => (ref.notes?.length ?? 0) > 0));
+}
+
+/**
+ * A chapter's hold on part of a file (`sections[].diffs[].ranges`, guide snapshot version 6): lines `start`–`end` of
+ * one side, inclusive, inside one hunk. A diff reference without ranges is the whole file.
+ */
+export type GuideDiffRange = DiffLineRange;
+
+/** The most ranges one diff reference may carry. */
+export const GUIDE_RANGES_PER_REF_MAX = 20;
+
+/** Reads one diff reference's `ranges` as an author sent them: shape only (the hunk check is `checkGuideRanges`). */
+export function readGuideDiffRanges(input: unknown, path: string): { ranges: GuideDiffRange[]; problems: string[] } {
+  const ranges: GuideDiffRange[] = [];
+  const problems: string[] = [];
+  if (input === undefined) return { ranges, problems };
+  if (!Array.isArray(input) || input.length === 0) return { ranges, problems: [`${path} must be a non-empty array of { side, start, end }.`] };
+  if (input.length > GUIDE_RANGES_PER_REF_MAX) problems.push(`${path} has ${input.length} ranges; one reference takes at most ${GUIDE_RANGES_PER_REF_MAX}.`);
+  input.forEach((raw, k) => {
+    const at = `${path}[${k}]`;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return void problems.push(`${at} must be { side, start, end }.`);
+    const r = raw as Record<string, unknown>;
+    const unknown = Object.keys(r).filter((key) => !["side", "start", "end"].includes(key));
+    if (unknown.length > 0) problems.push(`${at} has ${unknown.join(", ")}, which is not a field (side, start, end).`);
+    if (r.side !== "new" && r.side !== "old") problems.push(`${at}.side must be "new" or "old".`);
+    const start = r.start;
+    const end = r.end;
+    if (typeof start !== "number" || !Number.isSafeInteger(start) || start < 1) problems.push(`${at}.start must be a line number (1 or more).`);
+    if (typeof end !== "number" || !Number.isSafeInteger(end) || (typeof start === "number" && end < start)) problems.push(`${at}.end must be a line number, not before start.`);
+    if (problems.some((p) => p.startsWith(at))) return;
+    ranges.push({ side: r.side as "new" | "old", start: start as number, end: end as number });
+  });
+  return { ranges, problems };
+}
+
+function rangesOverlap(a: readonly GuideDiffRange[], b: readonly GuideDiffRange[]): boolean {
+  return a.some((x) => b.some((y) => x.side === y.side && x.start <= y.end && y.start <= x.end));
+}
+
+/** The parts of a guide `checkGuideRanges` reads. */
+export interface GuideRangesInput {
+  sections: readonly { diffs: readonly { file: string; ranges?: readonly GuideDiffRange[] }[] }[];
+}
+
+/**
+ * What is wrong with a guide's ranges against its patch: each range sits inside one hunk of its file, ranges of one
+ * file never overlap (across chapters too), and a reference without ranges (the whole file) is the file's only one.
+ * Empty when nothing is.
+ */
+export function checkGuideRanges(guide: GuideRangesInput, rawPatch: string): string[] {
+  const files = new Map(parseDiffToFiles(rawPatch).map((file) => [file.path, file.patch] as const));
+  const problems: string[] = [];
+  const placed = new Map<string, { where: string; ranges: readonly GuideDiffRange[] | undefined }[]>();
+  guide.sections.forEach((section, i) => {
+    section.diffs.forEach((ref, j) => {
+      const where = `sections[${i}].diffs[${j}]`;
+      const patch = files.get(ref.file);
+      for (const [k, range] of (ref.ranges ?? []).entries()) {
+        if (patch === undefined || !inboxLinesInOneHunk(patch, range.side, range.start, range.end)) {
+          problems.push(
+            `${where}.ranges[${k}] (${ref.file}, ${inboxNoteLinesWord(range.side, range.start, range.end)}) is not inside one hunk of that file: use the line numbers of the patch's hunk headers${range.side === "new" ? ', and side "old" for removed lines' : ""}.`,
+          );
+        }
+      }
+      const before = placed.get(ref.file) ?? [];
+      const clash = before.find((other) => other.ranges === undefined || ref.ranges === undefined || rangesOverlap(other.ranges, ref.ranges));
+      if (clash) {
+        problems.push(
+          ref.ranges !== undefined && clash.ranges !== undefined
+            ? `${where} (${ref.file}) has ranges that overlap ${clash.where}: chapters that share a file must hold different lines.`
+            : `${where} (${ref.file}) is also placed at ${clash.where}; a file without ranges is the whole file and may be placed only once, so give every placement of it ranges.`,
+        );
+      }
+      placed.set(ref.file, [...before, { where, ranges: ref.ranges }]);
+    });
+  });
+  return problems;
+}
+
+/** "L12–48", "L7", "removed L4–6", joined by ", ": how a ranged reference's lines read on a chip. */
+export function guideRangesLabel(ranges: readonly GuideDiffRange[]): string {
+  return ranges
+    .map((r) => `${r.side === "old" ? "removed " : ""}L${r.start === r.end ? r.start : `${r.start}–${r.end}`}`)
+    .join(", ");
+}
+
+/** The ranges in the room of a file chip: one range as `guideRangesLabel` writes it; several as the first and a
+ *  count of the rest ("L12–48 +3"). The whole list goes in the chip's title. */
+export function guideRangesShortLabel(ranges: readonly GuideDiffRange[]): string {
+  if (ranges.length <= 1) return guideRangesLabel(ranges);
+  return `${guideRangesLabel(ranges.slice(0, 1))} +${ranges.length - 1}`;
+}
+
+/** What tells one placement of a file from another: the path alone for a whole file, else path plus its ranges. */
+export function guideFileKey(file: string, ranges?: readonly GuideDiffRange[]): string {
+  return ranges && ranges.length > 0 ? `${file}#${ranges.map((r) => `${r.side}:${r.start}-${r.end}`).join(",")}` : file;
+}
+
+/** Whether a line of one side sits in any of the ranges (no ranges: the whole file, so always). */
+export function guideRangesContain(ranges: readonly GuideDiffRange[] | undefined, side: "old" | "new", line: number): boolean {
+  if (!ranges || ranges.length === 0) return true;
+  return ranges.some((r) => r.side === side && line >= r.start && line <= r.end);
 }

@@ -1,5 +1,5 @@
 import { describe, it, expect, test } from "bun:test";
-import { GUIDE_NO_SECTIONS_ERROR, sanitizeGuideSection, validateGuideOutput } from "./guide-prompt";
+import { GUIDE_NO_SECTIONS_ERROR, GUIDE_SCHEMA_JSON, sanitizeGuideSection, validateGuideOutput } from "./guide-prompt";
 
 // Moved from packages/server/guide/guide-review.test.ts with the validator
 // itself. Pins the behaviors the PR-993 review rounds fixed: the validator is
@@ -144,5 +144,33 @@ describe("a model's chapter attention", () => {
       expect(kept?.title).toBe("T");
       expect(kept && "attention" in kept).toBe(false);
     }
+  });
+});
+
+describe("ranges on a diff reference (snapshot format version 6)", () => {
+  const ref = (file: string, ranges?: unknown) => ({ file, summary: "s", ...(ranges === undefined ? {} : { ranges }) });
+  const sec = (title: string, ...diffs: unknown[]) => ({ title, overview: "o", diffs });
+  const a1 = [{ side: "new", start: 1, end: 5 }];
+  const a2 = [{ side: "new", start: 10, end: 12 }];
+
+  test("sanitizeGuideSection keeps well-formed ranges and drops malformed ones", () => {
+    const kept = sanitizeGuideSection(sec("T", ref("src/a.ts", [...a1, { side: "left", start: 1, end: 2 }, { side: "new", start: 4, end: 2 }, "x"])));
+    expect(kept?.diffs[0]).toEqual({ file: "src/a.ts", summary: "s", ranges: a1 });
+    expect(sanitizeGuideSection(sec("T", ref("src/a.ts", [{ side: "new", start: 0, end: 2 }])))?.diffs[0]).toEqual({ file: "src/a.ts", summary: "s" });
+  });
+
+  test("validateGuideOutput lets a file sit in two chapters with different ranges, and keeps one whole-file placement", () => {
+    const ok = validateGuideOutput({ title: "G", intent: "i", sections: [sec("One", ref("src/a.ts", a1)), sec("Two", ref("src/a.ts", a2))] }, FILES);
+    expect("guide" in ok && ok.guide.sections.map((s) => s.diffs.length)).toEqual([1, 1]);
+    const overlap = validateGuideOutput({ title: "G", intent: "i", sections: [sec("One", ref("src/a.ts", a1), ref("src/b.ts")), sec("Two", ref("src/a.ts", [{ side: "new", start: 5, end: 6 }]))] }, FILES);
+    expect("guide" in overlap && overlap.guide.sections.map((s) => s.diffs.length)).toEqual([2]);
+    const whole = validateGuideOutput({ title: "G", intent: "i", sections: [sec("One", ref("src/a.ts")), sec("Two", ref("src/a.ts", a2), ref("src/b.ts"))] }, FILES);
+    expect("guide" in whole && whole.guide.sections[1]!.diffs.map((d) => d.file)).toEqual(["src/b.ts"]);
+  });
+
+  test("GUIDE_SCHEMA_JSON lists ranges (nullable) on a diff reference", () => {
+    const props = JSON.parse(GUIDE_SCHEMA_JSON).properties.sections.items.properties.diffs.items;
+    expect(props.required).toContain("ranges");
+    expect(props.properties.ranges.anyOf.some((x: { type: string }) => x.type === "null")).toBe(true);
   });
 });

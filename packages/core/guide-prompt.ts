@@ -11,6 +11,7 @@
 
 import { GUIDE_ATTENTION_LEVELS, type CodeGuideOutput, type GuideAttentionLevel, type GuideDiffRef, type GuideSection, type GuideSectionAttention } from "./guide";
 import type { DiffType } from "./diff-type";
+import type { GuideDiffRange } from "./guide-notes";
 import {
   buildWorkspacePromptContextLines,
   getLocalDiffInstruction,
@@ -53,8 +54,28 @@ export const GUIDE_SCHEMA_JSON = JSON.stringify({
               properties: {
                 file: { type: "string" },
                 summary: { type: "string" },
+                // The lines of the file this chapter is about (snapshot format version 6), or null for the whole
+                // file. Required and nullable like attention: strict structured-output engines list every property.
+                ranges: {
+                  anyOf: [
+                    {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          side: { type: "string", enum: ["new", "old"] },
+                          start: { type: "integer" },
+                          end: { type: "integer" },
+                        },
+                        required: ["side", "start", "end"],
+                        additionalProperties: false,
+                      },
+                    },
+                    { type: "null" },
+                  ],
+                },
               },
-              required: ["file", "summary"],
+              required: ["file", "summary", "ranges"],
               additionalProperties: false,
             },
           },
@@ -434,7 +455,8 @@ export function sanitizeGuideSection(raw: unknown): GuideSection | null {
         .filter((d): d is Record<string, unknown> & { file: string } => !!d && typeof d === "object" && typeof (d as Record<string, unknown>).file === "string")
         .map((d) => {
           const summary = typeof d.summary === "string" && d.summary.trim().length > 0 ? d.summary : undefined;
-          return summary ? { file: d.file, summary } : { file: d.file };
+          const ranges = sanitizeGuideRanges(d.ranges);
+          return { file: d.file, ...(summary ? { summary } : {}), ...(ranges ? { ranges } : {}) };
         })
     : [];
   if (title.trim().length === 0 && overview.trim().length === 0 && diffs.length === 0) return null;
@@ -446,6 +468,25 @@ export function sanitizeGuideSection(raw: unknown): GuideSection | null {
   // orphan them from the guide's coverage story.
   const attention = sanitizeGuideAttention(s.attention);
   return { title: title.trim() ? title : "Untitled section", overview, diffs, ...(attention ? { attention } : {}) };
+}
+
+/**
+ * A diff reference's `ranges` from untrusted output: the well-formed `{ side, start, end }` entries (whole line
+ * numbers, end not before start), or undefined when none survive, which reads as the whole file. Whether they sit
+ * inside a hunk is checked where the patch is at hand, not here.
+ */
+export function sanitizeGuideRanges(raw: unknown): GuideDiffRange[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const ranges: GuideDiffRange[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const r = item as Record<string, unknown>;
+    if (r.side !== "new" && r.side !== "old") continue;
+    if (typeof r.start !== "number" || typeof r.end !== "number") continue;
+    if (!Number.isSafeInteger(r.start) || !Number.isSafeInteger(r.end) || r.start < 1 || r.end < r.start) continue;
+    ranges.push({ side: r.side, start: r.start, end: r.end });
+  }
+  return ranges.length > 0 ? ranges : undefined;
 }
 
 /**
@@ -498,6 +539,9 @@ export function validateGuideOutput(raw: unknown, changedFiles: string[]): { gui
 
   const changedSet = new Set(changedFiles);
   const placed = new Set<string>();
+  // A file placed without ranges (the whole file) is placed once; with ranges it may sit in several chapters
+  // as long as they hold different lines. Without the patch here, only the ranges themselves are compared.
+  const placedRanges = new Map<string, GuideDiffRange[] | "whole">();
   const validatedSections: GuideSection[] = [];
   const sanitizedSections = sanitizeGuideSections(output.sections);
   // Files the model referenced that are not part of the changeset — tracked
@@ -514,7 +558,14 @@ export function validateGuideOutput(raw: unknown, changedFiles: string[]): { gui
         outsideChangeset.add(ref.file);
         continue;
       }
-      if (placed.has(ref.file)) continue; // duplicate — first placement wins
+      const before = placedRanges.get(ref.file);
+      if (before !== undefined) {
+        // duplicate — first placement wins, unless both name their own lines
+        if (before === "whole" || !ref.ranges || ref.ranges.some((r) => before.some((o) => o.side === r.side && o.start <= r.end && r.start <= o.end))) continue;
+        before.push(...ref.ranges);
+      } else {
+        placedRanges.set(ref.file, ref.ranges ? [...ref.ranges] : "whole");
+      }
       placed.add(ref.file);
       diffs.push(ref);
     }
