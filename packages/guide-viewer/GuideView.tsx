@@ -1,16 +1,22 @@
 import { createPortal } from 'react-dom';
+import { alignChapterTop } from './alignChapterTop';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeGuideData, GuideSection } from '@plannotator/core/guide';
 import type { DiffFile } from './types';
 import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget, type GuideRevealLines } from './host';
 import { parseGuideLink } from '@plannotator/core/guide-links';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
+import { cardForRef, pickCardKey, type GuideCardFile, type GuideRevealLine } from './cards';
+import { guideFileKey } from '@plannotator/core/guide-notes';
 import { GuideSectionCard } from './GuideSectionCard';
 import { GuideOverview } from './GuideOverview';
 import { GUIDE_EAGER_MOUNT_MAX_FILES, GuideViewportProvider } from './GuideViewportManager';
 import { GuideGlobalCommentButton, GuideGlobalCommentList } from './GuideGlobalComments';
 import { GuideHeading } from './GuideHeading';
 import { CollapseAllKeepsPlace } from './CollapseAllKeepsPlace';
+
+/** A reveal on its way to a card: `line` picks the card (`pickCardKey`) and is not passed on. */
+type RevealWithLine = GuideFileScrollTarget & { line?: GuideRevealLine };
 
 interface GuideViewProps {
   guide: CodeGuideData;
@@ -54,23 +60,35 @@ interface GuideViewProps {
 }
 
 export interface ResolvedGuideSections {
-  sectionFiles: DiffFile[][];
+  sectionFiles: GuideCardFile[][];
   unplacedFiles: DiffFile[];
 }
 
 /** Resolve guide refs against the current patch while preserving generated
- * order. First placement wins globally; stale refs remain in chapter chips but
- * are omitted from CodeView items. */
+ * order. A file without ranges is placed once (first placement wins globally);
+ * a ref with ranges is its own card, cut to the hunks its ranges touch, and a
+ * file may have several of them. Stale refs remain in chapter chips but are
+ * omitted from CodeView items. */
 export function resolveGuideSectionFiles(guide: CodeGuideData, files: DiffFile[]): ResolvedGuideSections {
   const filesByPath = new Map(files.map((file) => [file.path, file]));
   const seen = new Set<string>();
+  // A file placed whole cannot also be placed in parts, nor the reverse; the same part is placed once.
+  const placedWhole = new Set<string>();
+  const placedParts = new Set<string>();
   const sectionFiles = guide.sections.map((section) => {
-    const resolved: DiffFile[] = [];
+    const resolved: GuideCardFile[] = [];
     for (const ref of section.diffs) {
-      if (seen.has(ref.file)) continue;
+      const key = guideFileKey(ref.file, ref.ranges);
+      if (ref.ranges && ref.ranges.length > 0) {
+        if (placedWhole.has(ref.file) || placedParts.has(key)) continue;
+        placedParts.add(key);
+      } else {
+        if (placedWhole.has(ref.file) || [...placedParts].some((placed) => placed.startsWith(`${ref.file}#`))) continue;
+        placedWhole.add(ref.file);
+      }
       seen.add(ref.file);
       const file = filesByPath.get(ref.file);
-      if (file) resolved.push(file);
+      if (file) resolved.push(cardForRef(file, ref));
     }
     return resolved;
   });
@@ -127,9 +145,16 @@ export const GuideView: React.FC<GuideViewProps> = ({
     ?? null;
 
   const localRevealTokenRef = useRef(0);
-  const [localRevealTarget, setLocalRevealTarget] = useState<GuideFileScrollTarget | null>(null);
-  const externalRevealTarget: GuideFileScrollTarget | null = host.revealFile
-    ? { filePath: host.revealFile.path, token: host.revealFile.token, ...(host.revealFile.lines ? { lines: host.revealFile.lines } : {}) }
+  const [localRevealTarget, setLocalRevealTarget] = useState<RevealWithLine | null>(null);
+  // A host-owned reveal comes back as a path and a token; the line this chain asked for rides along here.
+  const pendingLineRef = useRef<{ filePath: string; line: GuideRevealLine } | null>(null);
+  const externalRevealTarget: RevealWithLine | null = host.revealFile
+    ? {
+        filePath: host.revealFile.path,
+        token: host.revealFile.token,
+        ...(host.revealFile.lines ? { lines: host.revealFile.lines } : {}),
+        ...(host.revealFile.line ? { line: host.revealFile.line } : {}),
+      }
     : null;
   const shownRevealTarget = externalRevealTarget ?? localRevealTarget;
   // A search match's reveal (below) is marked `match` when it comes back, so that a file whose renderer is drawn
@@ -144,8 +169,22 @@ export const GuideView: React.FC<GuideViewProps> = ({
     searchRevealRef.current = null;
     matchRevealKeyRef.current = shownRevealTarget?.filePath === searchReveal.path ? shownRevealKey : null;
   }
-  const revealTarget =
-    shownRevealTarget && shownRevealKey === matchRevealKeyRef.current ? { ...shownRevealTarget, match: true } : shownRevealTarget;
+  const allCards = useMemo(() => [...resolved.sectionFiles.flat(), ...resolved.unplacedFiles] as GuideCardFile[], [resolved]);
+  // The card a reveal goes to: a file that several chapters hold opens in the one whose ranges contain the line.
+  const revealTarget = useMemo<GuideFileScrollTarget | null>(() => {
+    if (!shownRevealTarget) return null;
+    const { line: askedLine, ...target } = shownRevealTarget;
+    const pending = pendingLineRef.current;
+    const line = askedLine ?? (pending?.filePath === target.filePath ? pending.line : undefined);
+    const cardKey = pickCardKey(allCards.filter((card) => card.path === target.filePath), line);
+    return {
+      ...target,
+      ...(cardKey ? { cardKey } : {}),
+      ...(shownRevealKey === matchRevealKeyRef.current ? { match: true } : {}),
+    };
+    // The key names the reveal (token and path); the target object is rebuilt every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownRevealKey, allCards]);
 
   useEffect(() => {
     if (!revealTarget) return;
@@ -155,13 +194,18 @@ export const GuideView: React.FC<GuideViewProps> = ({
   }, [revealTarget?.filePath, revealTarget?.token]);
 
   const handleRequestReveal = useCallback(
-    (filePath: string, lines?: GuideRevealLines) => {
+    (filePath: string, lines?: GuideRevealLines, line?: GuideRevealLine) => {
       onFocusFile(filePath);
+      // A `code:` link's lines pick the card too (they are new-side lines).
+      const cardLine = line ?? (lines ? { side: 'new' as const, line: lines.start } : undefined);
+      pendingLineRef.current = cardLine ? { filePath, line: cardLine } : null;
       if (host.onRevealFile) {
-        host.onRevealFile(filePath, lines);
+        // The card line goes to the host only when a caller named one; a `code:` link's lines say it already.
+        if (line) host.onRevealFile(filePath, lines, line);
+        else host.onRevealFile(filePath, lines);
       } else {
         localRevealTokenRef.current += 1;
-        setLocalRevealTarget({ filePath, token: localRevealTokenRef.current, ...(lines ? { lines } : {}) });
+        setLocalRevealTarget({ filePath, token: localRevealTokenRef.current, ...(lines ? { lines } : {}), ...(cardLine ? { line: cardLine } : {}) });
       }
     },
     [onFocusFile, host.onRevealFile],
@@ -205,12 +249,41 @@ export const GuideView: React.FC<GuideViewProps> = ({
       openChapter(index);
       const first = (index < guide.sections.length ? resolved.sectionFiles[index] : resolved.unplacedFiles)?.[0];
       if (first) {
-        handleRequestReveal(first.path);
+        const start = (first as GuideCardFile).ranges?.[0];
+        handleRequestReveal(first.path, undefined, start ? { side: start.side, line: start.start } : undefined);
         return;
       }
       viewRef.current?.querySelector(`[data-guide-section="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     },
     [openChapter, guide.sections.length, resolved, handleRequestReveal],
+  );
+  // Marking a chapter reviewed folds it, and its files go with it: bring the next chapter still to read (else the
+  // next one) to the top of the scroller. scrollIntoView picks the scrolling ancestor itself, so it is right
+  // whether the page or the guide's own box scrolls (fitFileHeights). Un-ticking moves nothing.
+  const handleToggleReviewed = useCallback(
+    (index: number) => {
+      const marking = !reviewed[index];
+      onToggleReviewed(index);
+      if (!marking || typeof requestAnimationFrame !== 'function') return;
+      const count = guide.sections.length;
+      let target = index + 1;
+      for (let i = 1; i < count; i += 1) {
+        const candidate = (index + i) % count;
+        if (!reviewed[candidate]) {
+          target = candidate;
+          break;
+        }
+      }
+      if (target >= count || target === index) return;
+      // Two frames: the fold has rendered. The layout keeps moving after that (alignChapterTop holds the chapter).
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          const el = viewRef.current?.querySelector(`[data-guide-section="${target}"]`);
+          if (el) alignChapterTop(el);
+        }),
+      );
+    },
+    [reviewed, onToggleReviewed, guide.sections.length],
   );
   const renderLink = useCallback<GuideLinkRenderer>(
     (href, label, key) => {
@@ -381,7 +454,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             total={cardTotal}
             reviewed={!!reviewed[index]}
             showReviewed={showReviewed}
-            onToggleReviewed={() => onToggleReviewed(index)}
+            onToggleReviewed={() => handleToggleReviewed(index)}
             focusedFile={effectiveFocusedFile}
             revealTarget={revealTarget}
             chapterJump={chapterJump}

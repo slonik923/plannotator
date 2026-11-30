@@ -11,7 +11,7 @@
 
 import { parseDiffToFiles } from "./diff-files";
 import { GUIDE_ATTENTION_LEVELS, type CodeGuideOutput, type GuideAttentionLevel, type GuideDiffRef, type GuideOverview, type GuideOverviewDiagram, type GuideOverviewDiagramKind, type GuideSection, type GuideSectionAttention } from "./guide";
-import { readGuideDiffNotes, type GuideDiffNote } from "./guide-notes";
+import { checkGuideRanges, readGuideDiffNotes, readGuideDiffRanges, type GuideDiffNote, type GuideDiffRange } from "./guide-notes";
 
 /** Discriminator for a portable guided-review snapshot. */
 export const GUIDE_SNAPSHOT_KIND = "plannotator-guided-review" as const;
@@ -126,7 +126,10 @@ export interface GuideSnapshotSource {
   /** e.g. "owner/repo" or a directory name. */
   readonly repo?: string;
   readonly branch?: string;
+  /** The commit the guide was written for (the PR head, for a PR). A reader that sees a newer head says so. */
   readonly headSha?: string;
+  /** The base the guide's diff was taken against (version 6 and up). */
+  readonly baseSha?: string;
   readonly pr?: GuideSnapshotPullRequest;
   /** For `kind: "commit"` — the commit the guide describes. */
   readonly commitSha?: string;
@@ -196,7 +199,7 @@ function versionHasAttention(version: GuideSnapshotVersion): boolean {
 
 /** The version a guide is written as: 6 with a chapter's attention, else 5 with a chapter diagram, else 4 with a note, else 3 with a drawn overview, 2 with an overview, else 1. */
 export function guideSnapshotVersionFor(guide: Pick<CodeGuideOutput, "overview" | "sections">): GuideSnapshotVersion {
-  if (guide.sections.some((section) => section.attention !== undefined)) return GUIDE_SNAPSHOT_ATTENTION_VERSION;
+  if (guide.sections.some((section) => section.attention !== undefined || section.diffs.some((ref) => (ref.ranges?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_ATTENTION_VERSION;
   if (guide.sections.some((section) => section.diagram !== undefined)) return GUIDE_SNAPSHOT_CHAPTER_DIAGRAM_VERSION;
   if (guide.sections.some((section) => section.diffs.some((ref) => (ref.notes?.length ?? 0) > 0))) return GUIDE_SNAPSHOT_NOTES_VERSION;
   if (!guide.overview) return GUIDE_SNAPSHOT_VERSION;
@@ -248,7 +251,8 @@ export function buildGuideSnapshot(input: BuildGuideSnapshotInput): GuideSnapsho
     Object.entries(generatorInput).filter(([, v]) => typeof v === "string" && v.length > 0),
   ) as GuideSnapshotGenerator;
   const overview = guide.overview ? copyOverview(guide.overview) : undefined;
-  const version = guideSnapshotVersionFor({ overview, sections: guide.sections });
+  // A source with a base sha is version 6 too: the field exists only from there.
+  const version = input.review.source.baseSha ? GUIDE_SNAPSHOT_ATTENTION_VERSION : guideSnapshotVersionFor({ overview, sections: guide.sections });
   return {
     kind: GUIDE_SNAPSHOT_KIND,
     version,
@@ -267,7 +271,7 @@ export function buildGuideSnapshot(input: BuildGuideSnapshotInput): GuideSnapsho
       ...(input.review.diffType !== undefined && { diffType: input.review.diffType }),
       ...(input.review.base !== undefined && { base: input.review.base }),
     },
-    source: input.review.source,
+    source: copySource(input.review.source, version),
     ...(Object.keys(generator).length > 0 && { generator }),
     ...(input.theme?.palette && { theme: { palette: input.theme.palette } }),
   };
@@ -286,6 +290,13 @@ function snapshotSections(sections: GuideSection[], version: GuideSnapshotVersio
     ...(versionHasChapterDiagram(version) && diagram ? { diagram: copyDiagram(diagram) } : {}),
     ...(versionHasAttention(version) && attention ? { attention: copyAttention(attention) } : {}),
   }));
+}
+
+/** Below version 6 a source carries no `baseSha`. */
+function copySource(source: GuideSnapshotSource, version: GuideSnapshotVersion): GuideSnapshotSource {
+  if (versionHasAttention(version) || !("baseSha" in source)) return source;
+  const { baseSha: _baseSha, ...rest } = source;
+  return rest;
 }
 
 /** Only `{ level, reason? }` travels: stray producer fields never reach a snapshot. */
@@ -396,7 +407,10 @@ function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersio
   const object = asRecord(input, path);
   if (isFail(object)) return object;
   // Notes exist from version 4: an older document stays as strict as every reader of its version.
-  const s = strict(object.value, versionHasNotes(version) ? ["file", "summary", "notes"] : ["file", "summary"], path);
+  const keys = versionHasNotes(version) ? ["file", "summary", "notes"] : ["file", "summary"];
+  // Ranges exist from version 6, like attention.
+  if (versionHasAttention(version)) keys.push("ranges");
+  const s = strict(object.value, keys, path);
   if (isFail(s)) return s;
   const file = str(s.value.file, `${path}.file`, { nonEmpty: true });
   if (isFail(file)) return file;
@@ -408,12 +422,19 @@ function parseDiffRef(input: unknown, path: string, version: GuideSnapshotVersio
     if (read.problems.length > 0) return fail(`${path}.notes`, read.problems[0]!);
     if (read.notes.length > 0) notes = read.notes;
   }
+  let ranges: GuideDiffRange[] | undefined;
+  if (s.value.ranges !== undefined) {
+    const read = readGuideDiffRanges(s.value.ranges, `${path}.ranges`);
+    if (read.problems.length > 0) return fail(`${path}.ranges`, read.problems[0]!);
+    ranges = read.ranges;
+  }
   return {
     ok: true,
     value: {
       file: file.value,
       ...(summary.value !== undefined && { summary: summary.value }),
       ...(notes !== undefined && { notes }),
+      ...(ranges !== undefined && { ranges }),
     },
   };
 }
@@ -676,11 +697,11 @@ function parsePullRequest(input: unknown, path: string): Parsed<GuideSnapshotPul
   };
 }
 
-function parseSource(input: unknown): Parsed<GuideSnapshotSource> {
+function parseSource(input: unknown, version: GuideSnapshotVersion): Parsed<GuideSnapshotSource> {
   const path = "$.source";
   const object = asRecord(input, path);
   if (isFail(object)) return object;
-  const s = strict(object.value, ["kind", "repo", "branch", "headSha", "pr", "commitSha"], path);
+  const s = strict(object.value, versionHasAttention(version) ? ["kind", "repo", "branch", "headSha", "baseSha", "pr", "commitSha"] : ["kind", "repo", "branch", "headSha", "pr", "commitSha"], path);
   if (isFail(s)) return s;
   const kind = s.value.kind;
   if (typeof kind !== "string" || !SOURCE_KINDS.includes(kind as GuideSourceKind)) {
@@ -692,6 +713,8 @@ function parseSource(input: unknown): Parsed<GuideSnapshotSource> {
   if (isFail(branch)) return branch;
   const headSha = optStr(s.value, "headSha", path);
   if (isFail(headSha)) return headSha;
+  const baseSha = optStr(s.value, "baseSha", path);
+  if (isFail(baseSha)) return baseSha;
   const pr = parsePullRequest(s.value.pr, `${path}.pr`);
   if (isFail(pr)) return pr;
   const commitSha = optStr(s.value, "commitSha", path);
@@ -703,6 +726,7 @@ function parseSource(input: unknown): Parsed<GuideSnapshotSource> {
       ...(repo.value !== undefined && { repo: repo.value }),
       ...(branch.value !== undefined && { branch: branch.value }),
       ...(headSha.value !== undefined && { headSha: headSha.value }),
+      ...(baseSha.value !== undefined && { baseSha: baseSha.value }),
       ...(pr.value !== undefined && { pr: pr.value }),
       ...(commitSha.value !== undefined && { commitSha: commitSha.value }),
     },
@@ -768,8 +792,11 @@ export function parseGuideSnapshot(input: unknown, options: GuideSnapshotParseOp
   if (isFail(guide)) return guide;
   const review = parseReview(s.value.review);
   if (isFail(review)) return review;
-  const source = parseSource(s.value.source);
+  const source = parseSource(s.value.source, version as GuideSnapshotVersion);
   if (isFail(source)) return source;
+  // Ranges are checked against the patch the snapshot carries: the hunks they name must be there.
+  const rangeProblems = checkGuideRanges(guide.value, review.value.rawPatch);
+  if (rangeProblems.length > 0) return fail("$.guide.sections", rangeProblems[0]!);
   const generator = parseGenerator(s.value.generator);
   if (isFail(generator)) return generator;
   const theme = parseTheme(s.value.theme);

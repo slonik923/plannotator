@@ -22,3 +22,4 @@ export { GuideViewportProvider, useGuideFileWindow } from './GuideViewportManage
 export { GuideSectionSkeleton } from './GuideSkeleton';
 export { GuideViewer, type GuideViewerProps } from './GuideViewer';
 export { FileKindIcon, FILE_KIND_LABELS } from './FileKindIcon';
+export { cardKeyOf, pickCardKey, type GuideCardFile, type GuideRevealLine } from './cards';

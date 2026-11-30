@@ -24,6 +24,8 @@ export interface GuideRevealTarget {
   token: number;
   /** Scroll the file's diff to these lines and highlight them. Absent: the file's top. */
   lines?: GuideRevealLines;
+  /** The line the reveal is for, when the host knows it: a file that several chapters hold opens in the one whose ranges contain it. */
+  line?: { side: 'old' | 'new'; line: number };
 }
 
 /** A "go to this chapter" navigation event (0-based `index`; "Everything else" is the index after the last chapter). */
@@ -39,6 +41,8 @@ export interface GuideFileScrollTarget {
   lines?: GuideRevealLines;
   /** Revealed for the host's active search match: the renderer takes the reader to the matched line itself. */
   match?: boolean;
+  /** The one card of the file the reveal is for, when several chapters hold it (`pickCardKey`). */
+  cardKey?: string;
 }
 
 /** The host's active global-search match, if it has a search. */
@@ -123,7 +127,7 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
   /** Host-owned reveal channel (sidebar/outline jumps). Optional — the chain falls back to a local channel. */
   revealFile?: GuideRevealTarget | null;
   /** `lines`: a guide `code:` link with a line; the host passes them back on `revealFile`. */
-  onRevealFile?: (path: string, lines?: GuideRevealLines) => void;
+  onRevealFile?: (path: string, lines?: GuideRevealLines, line?: GuideRevealTarget['line']) => void;
   /** A jump to a chapter from the host's own controls (a chapters menu): the chapter unfolds; the host scrolls. */
   revealChapter?: GuideChapterRevealTarget | null;
   /** Host-owned global search: the active match is routed to its chapter so an offscreen file mounts first. */

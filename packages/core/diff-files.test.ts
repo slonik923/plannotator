@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { countPatchChanges, diffHunkLines, parseDiffToFiles, stripPatchColor, withBlankContextPrefixes } from "./diff-files";
+import { countPatchChanges, diffHunkLines, parseDiffToFiles, sliceDiffFileToRanges, stripPatchColor, withBlankContextPrefixes } from "./diff-files";
 
 // #1661: `color.diff = always` (git) or `ui.color = "always"` (jj) wraps every
 // patch line in ANSI escapes, which used to parse to 0 files with no error.
@@ -465,5 +465,28 @@ describe("withBlankContextPrefixes", () => {
   it("reads a fixed patch the same as diffHunkLines reads the bare one", () => {
     const bare = [...head, "@@ -1,5 +1,5 @@", " north", "", "-depth 7", "+depth 8", " lights", " cranes", ""].join("\r\n");
     expect(diffHunkLines(withBlankContextPrefixes(bare))).toEqual(diffHunkLines(bare));
+  });
+});
+
+describe("sliceDiffFileToRanges", () => {
+  const patch = "diff --git a/f.ts b/f.ts\n--- a/f.ts\n+++ b/f.ts\n@@ -1,2 +1,2 @@\n-a\n+b\n c\n@@ -20,2 +20,4 @@\n x\n+y\n+z\n w\n@@ -40,2 +41,2 @@\n-p\n+q\n r\n";
+  const file = parseDiffToFiles(patch)[0]!;
+
+  it("keeps only the hunks that overlap the ranges, with their headers and the file header", () => {
+    const cut = sliceDiffFileToRanges(file, [{ side: "new", start: 21, end: 22 }]);
+    expect(cut.patch).toBe("diff --git a/f.ts b/f.ts\n--- a/f.ts\n+++ b/f.ts\n@@ -20,2 +20,4 @@\n x\n+y\n+z\n w\n");
+    expect(diffHunkLines(cut.patch)).toHaveLength(1);
+    expect([cut.additions, cut.deletions]).toEqual([2, 0]);
+  });
+
+  it("keeps several hunks in order, and matches the old side by its own numbers", () => {
+    const cut = sliceDiffFileToRanges(file, [{ side: "new", start: 1, end: 1 }, { side: "old", start: 40, end: 41 }]);
+    expect(diffHunkLines(cut.patch)?.map((h) => h.newStart)).toEqual([1, 41]);
+  });
+
+  it("returns the file whole when every hunk overlaps or none does (the file moved on)", () => {
+    expect(sliceDiffFileToRanges(file, [{ side: "new", start: 1, end: 100 }])).toBe(file);
+    expect(sliceDiffFileToRanges(file, [{ side: "new", start: 500, end: 600 }])).toBe(file);
+    expect(sliceDiffFileToRanges(file, [])).toBe(file);
   });
 });

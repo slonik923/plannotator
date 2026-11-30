@@ -20,6 +20,23 @@ const annotations: CodeAnnotation[] = [
 ];
 const chapterFiles = ['src/a.ts', 'src/b.ts'];
 
+describe('a chapter that holds only parts of a file lists only the notes inside them', () => {
+  const ranges = new Map([['src/a.ts', [{ side: 'new' as const, start: 3, end: 6 }]]]);
+
+  test('ranged file: notes on lines inside the ranges; whole files are unaffected', () => {
+    const ids = (g: ReturnType<typeof groupChapterNotes>) => g.flatMap((x) => x.notes.map((n) => n.id));
+    // risk-a-early (3-4) and used-a (5) sit inside 3-6; risk-a (9) and custom (line 1) do not; why-b is on a whole file.
+    expect(ids(groupChapterNotes(annotations, chapterFiles, 'notes', ranges))).toEqual(['risk-a-early', 'why-b']);
+    expect(ids(groupChapterNotes(annotations, chapterFiles, 'used-by', ranges))).toEqual(['used-a']);
+  });
+
+  test('a note on the other side, or on the whole file, is not in a ranged chapter', () => {
+    const old = [ann({ id: 'old-side', type: 'note', kind: 'risk', filePath: 'src/a.ts', lineStart: 4, lineEnd: 4, side: 'old' }), ann({ id: 'file-level', type: 'note', kind: 'risk', filePath: 'src/a.ts', scope: 'file', lineStart: 0, lineEnd: 0 })];
+    expect(groupChapterNotes(old, ['src/a.ts'], 'notes', ranges)).toEqual([]);
+    expect(groupChapterNotes(old, ['src/a.ts'], 'notes').flatMap((g) => g.notes.map((n) => n.id)).sort()).toEqual(['file-level', 'old-side']);
+  });
+});
+
 describe('a chapter lists its own notes', () => {
   test('notes on the chapter files, by group: known kinds first, then by file and line', () => {
     const notes = groupChapterNotes(annotations, chapterFiles, 'notes');

@@ -7,6 +7,7 @@ import { storage } from '@plannotator/ui/utils/storage';
 import { chapterDiagramRenderer, overviewDiagramRenderer } from './overviewDiagram';
 import { GuideChapterNotes } from './GuideChapterNotes';
 import { useNoteActions } from '../noteActions';
+import type { GuideDiffRange } from '@plannotator/core/guide-notes';
 
 /**
  * The review app's guide host: adapts ReviewState into the narrow contract the
@@ -50,7 +51,9 @@ export const ReviewGuideHost: React.FC<{
   away?: boolean;
   /** Each chapter's files, in guide order: its foot lists the agent's notes on them. */
   chapterFiles?: readonly (readonly string[])[];
-}> = ({ children, globalComments, renderProse, collapseAll, away = false, chapterFiles }) => {
+  /** Per chapter: the files it holds only in parts, with their ranges (its notes list is cut to them). */
+  chapterRanges?: readonly (ReadonlyMap<string, readonly GuideDiffRange[]>)[];
+}> = ({ children, globalComments, renderProse, collapseAll, away = false, chapterFiles, chapterRanges }) => {
   const state = useReviewState();
 
   // A search hit chosen while away is not revealed on return (holdGuideSearch).
@@ -70,9 +73,9 @@ export const ReviewGuideHost: React.FC<{
     (index: number) => {
       const files = chapterFiles?.[index];
       if (!files) return null;
-      return <GuideChapterNotes annotations={notesAnnotations} chapterFiles={files} onReveal={onNavigateToAnnotation} hiddenNoteIds={hiddenNoteIds} statuses={noteStatuses} />;
+      return <GuideChapterNotes annotations={notesAnnotations} chapterFiles={files} onReveal={onNavigateToAnnotation} hiddenNoteIds={hiddenNoteIds} statuses={noteStatuses} chapterRanges={chapterRanges?.[index]} />;
     },
-    [chapterFiles, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses],
+    [chapterFiles, chapterRanges, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses],
   );
 
   const getDiffRendererProps = useCallback(
