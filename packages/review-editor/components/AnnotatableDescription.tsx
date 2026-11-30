@@ -8,6 +8,12 @@ import { forgejoImageHandling, proxiesGitHubImages, resolvePRImage } from '../ut
 import { useReviewState } from '../dock/ReviewStateContext';
 import { renderPRDescriptionVideo } from './PRDescriptionVideo';
 import { PRMediaScope } from './PRMediaScope';
+import { CodeSpanContext, CodeSpanMatchContext } from '@plannotator/ui/components/LocalLinkContext';
+import { getDisplayRepo } from '@plannotator/shared/pr-types';
+import { LinkedCodeSpan, useTextLinks } from './TextLinks';
+import { classifyCodeSpan } from '../utils/textLinks';
+
+const renderLinkedCodeSpan = (text: string, code: React.ReactNode) => <LinkedCodeSpan text={text}>{code}</LinkedCodeSpan>;
 
 /**
  * The PR description, made annotatable. Mounts the shared text-anchored
@@ -45,6 +51,30 @@ export const AnnotatableDescription = React.memo(function AnnotatableDescription
 
   const containerRef = useRef<HTMLDivElement>(null);
 
+  // Links in the description (TextLinks): inline code that names a symbol or a review file, and `#1234` refs, which
+  // link to the PR's platform (its repo and host); a ref to a PR of the current stack switches to it in place
+  // (Cmd/Ctrl-click still opens the page).
+  const textLinks = useTextLinks();
+  const codeSpanMatch = useMemo(
+    () => (textLinks ? (text: string) => classifyCodeSpan(text, textLinks.files) !== null : null),
+    [textLinks],
+  );
+  const repo = prMetadata ? getDisplayRepo(prMetadata) : undefined;
+  const host = useMemo(() => {
+    try { return prMetadata ? new URL(prMetadata.url).host : undefined; } catch { return undefined; }
+  }, [prMetadata]);
+  const switchInStack = (event: React.MouseEvent) => {
+    if (!textLinks || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    const anchor = (event.target as Element).closest?.('a[href]') as HTMLAnchorElement | null;
+    const number = anchor && /\/(?:issues|pull|pulls|merge_requests|pull-requests)\/(\d+)\/?$/.exec(anchor.href)?.[1];
+    if (!number || anchor!.textContent?.trim() !== `#${number}`) return;
+    const switchTo = textLinks.prLink(Number(number))?.switchTo;
+    if (!switchTo) return;
+    event.preventDefault();
+    event.stopPropagation();
+    switchTo();
+  };
+
   const hook = useAnnotationHighlighter({
     containerRef,
     annotations: descriptionAnnotations,
@@ -69,17 +99,23 @@ export const AnnotatableDescription = React.memo(function AnnotatableDescription
   }, [descriptionAnnotations, markdown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <div ref={containerRef}>
+    <div ref={containerRef} onClickCapture={switchInStack}>
       <PRMediaScope>
         <InlineImageTagsContext.Provider value={resolveImage !== undefined}>
+          <CodeSpanContext.Provider value={codeSpanMatch ? renderLinkedCodeSpan : null}>
+          <CodeSpanMatchContext.Provider value={codeSpanMatch}>
           <RenderedMarkdown
             markdown={markdown}
             className={className}
+            githubRepo={repo}
+            repoHost={host}
             resolveImage={resolveImage}
             renderParagraph={proxiedImages ? renderPRDescriptionVideo : undefined}
             preserveVideos
             responsiveImages
           />
+          </CodeSpanMatchContext.Provider>
+          </CodeSpanContext.Provider>
         </InlineImageTagsContext.Provider>
       </PRMediaScope>
 

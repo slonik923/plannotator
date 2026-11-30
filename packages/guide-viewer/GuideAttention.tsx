@@ -1,5 +1,6 @@
 import React from 'react';
 import type { GuideAttentionLevel, GuideSectionAttention } from '@plannotator/core/guide';
+import { renderInlineMarkdown } from './renderInlineMarkdown';
 
 /** The words a chapter's attention level is shown with. */
 export const GUIDE_ATTENTION_LABELS: Record<GuideAttentionLevel, string> = {
@@ -45,6 +46,8 @@ export const GuideAttentionCard: React.FC<{ attention: GuideSectionAttention }> 
     }`}
   >
     <GuideAttentionChip level={attention.level} className="mt-px" />
-    {attention.reason && <span className={attention.level === 'skim' ? 'text-muted-foreground' : 'text-foreground/80'}>{attention.reason}</span>}
+    {attention.reason && (
+      <span className={attention.level === 'skim' ? 'text-muted-foreground' : 'text-foreground/80'}>{renderInlineMarkdown(attention.reason)}</span>
+    )}
   </div>
 );

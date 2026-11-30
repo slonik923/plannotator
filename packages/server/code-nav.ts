@@ -6,6 +6,7 @@ import { childEnv } from "@plannotator/shared/child-env";
 import {
   type CodeNavRequest,
   type CodeNavRuntime,
+  type CodeNavLaterPR,
   type CodeNavResponse,
   type CodeNavHoverResponse,
   CODE_NAV_MAX_FILE_BYTES,
@@ -13,7 +14,10 @@ import {
   resolveCodeNavHover,
   validateCodeNavRequest,
   extractChangedFiles,
+  laterPRsOfStack,
 } from "@plannotator/shared/code-nav";
+
+export { laterPRsOfStack };
 
 import { readFileCapped } from "@plannotator/shared/repo-file";
 import { resolve } from "node:path";
@@ -65,6 +69,8 @@ export async function handleCodeNavResolve(
   req: Request,
   cwd: string,
   changedFiles: string[],
+  /** A stacked PR's later PRs: searched when nothing is defined at this head. */
+  laterPRs?: readonly CodeNavLaterPR[],
 ): Promise<Response> {
   try {
     const body = (await req.json()) as CodeNavRequest;
@@ -78,6 +84,7 @@ export async function handleCodeNavResolve(
       body,
       cwd,
       changedFiles,
+      laterPRs && laterPRs.length > 0 ? { laterPRs } : undefined,
     );
 
     return Response.json(result);

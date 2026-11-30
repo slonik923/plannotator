@@ -7,6 +7,7 @@ import { CommentMeta } from './CommentMeta';
 import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
 import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
+import { TextLinkOriginProvider } from './TextLinks';
 import { CommentFromNoteMeta, HiddenNoteMarker, NoteCardActions } from './NoteParts';
 import { CommentActions } from './CommentActions';
 import { FileNameChip } from './FileNameChip';
@@ -107,6 +108,7 @@ export const FileCommentCard: React.FC<{
   };
 
   return (
+    <TextLinkOriginProvider value={comment.filePath ? { filePath: comment.filePath } : null}>
     <div
       className={`review-comment group${isNote ? ' is-note' : ''}${isSelected ? ' is-selected' : ''}`}
       data-annotation-id={comment.id}
@@ -239,6 +241,7 @@ export const FileCommentCard: React.FC<{
         />
       )}
     </div>
+    </TextLinkOriginProvider>
   );
 };
 

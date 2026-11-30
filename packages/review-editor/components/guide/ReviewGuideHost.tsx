@@ -117,6 +117,8 @@ export const ReviewGuideHost: React.FC<{
       activeSearchMatchId: state.activeSearchMatchId,
       activeSearchMatch: guideMatch,
       onCodeNavRequest: state.onCodeNavRequest,
+      // F12 / ⇧F12 in a guided review: its diffs report the token under the pointer, as All changes does.
+      onTokenTarget: state.onTokenTarget,
       aiAvailable: state.aiAvailable,
       onAskAIForFile: state.onAskAIForFile,
       isAILoading: state.isAILoading,
