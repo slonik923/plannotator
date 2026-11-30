@@ -395,7 +395,15 @@ function writtenForOf(repoKey: string, envelope: SavedGuideEnvelope): { writtenF
     for (const file of parseDiffToFiles(rawPatch)) if (placed.has(file.path)) patchHashes[file.path] = hashPatchHunks(file.patch);
   }
   const baseSha = envelope.review?.source.baseSha;
-  return { writtenFor: { headSha, ...(baseSha ? { baseSha } : {}), patchHashes } };
+  return {
+    writtenFor: {
+      headSha,
+      ...(baseSha ? { baseSha } : {}),
+      ...(envelope.prUrl ? { prUrl: envelope.prUrl } : {}),
+      ...(envelope.label ? { label: envelope.label } : {}),
+      patchHashes,
+    },
+  };
 }
 
 /**
@@ -889,6 +897,7 @@ export function createGuideStoreSession(options: GuideStoreSessionOptions): Guid
         },
         moved: isMoved(envelope.headSha, head),
         where: savedGuideWhere(envelope, { prUrl: pr?.url, branch, head }),
+        ...(envelope.prUrl ? { prUrl: envelope.prUrl } : {}),
         ...(envelope.engine ? { engine: envelope.engine } : {}),
         ...(envelope.model ? { model: envelope.model } : {}),
       }));

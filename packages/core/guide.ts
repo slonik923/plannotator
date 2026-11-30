@@ -130,6 +130,8 @@ export interface SavedGuideListEntry {
   /** True when the stored head sha differs from the current head. */
   moved: boolean;
   where?: SavedGuideWhere;
+  /** The PR the guide was written for, when it was a PR (the stack strip's progress per PR). */
+  prUrl?: string;
   engine?: string;
   model?: string;
 }
@@ -148,6 +150,9 @@ export type CodeGuideData = CodeGuideOutput & { reviewed: boolean[]; saved?: boo
 export interface GuideWrittenFor {
   headSha: string;
   baseSha?: string;
+  /** The PR the guide was written for, and its label ("PR #1082"), when it was a PR. */
+  prUrl?: string;
+  label?: string;
   /** File path -> fingerprint of its hunks in the patch the guide was written against. Empty when that patch was not kept. */
   patchHashes: Record<string, string>;
 }

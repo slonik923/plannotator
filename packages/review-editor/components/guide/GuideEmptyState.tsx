@@ -51,7 +51,7 @@ interface GuideEmptyStateProps {
   onOpenFixedGuide?: (jobId: string) => void;
   /** Open a persisted guide from the previous-guides list — receives the
    *  `saved:{id}` pseudo job id understood by the guide endpoints (#1112). */
-  onOpenSavedGuide?: (jobId: string) => void;
+  onOpenSavedGuide?: (jobId: string, prUrl?: string) => void;
   /** AI features are off: only the saved guides, no launch (they are still served and readable). */
   launchOff?: boolean;
 }
@@ -63,6 +63,35 @@ interface GuideEmptyStateProps {
  * (the same persisted guide settings AgentsTab's launch panel edits), and a
  * primary Generate button.
  */
+const WHERE_ORDER: Record<string, number> = { diff: 0, target: 1, other: 2 };
+
+/** This diff's guides first, then this PR's older ones, then other PRs'; newest first within each. */
+function orderSavedGuides(entries: SavedGuideListEntry[]): SavedGuideListEntry[] {
+  return [...entries].sort(
+    (a, b) => (WHERE_ORDER[a.where ?? 'other'] ?? 2) - (WHERE_ORDER[b.where ?? 'other'] ?? 2) || b.savedAt - a.savedAt,
+  );
+}
+
+/** What a saved guide was written for, against the review on screen: this version, an older one, or another PR. */
+function SavedGuideFit({ entry }: { entry: SavedGuideListEntry }) {
+  const where = entry.where ?? (entry.moved ? 'target' : 'diff');
+  if (where === 'diff') {
+    return <span data-saved-guide-fit="diff" className="shrink-0 font-mono text-xs text-success" title="Written for the version of this PR on screen">this version</span>;
+  }
+  if (where === 'target') {
+    return (
+      <span data-saved-guide-fit="target" className="shrink-0 font-mono text-xs text-warning" title="Written for an older commit of this PR; the code may have changed since">
+        older version
+      </span>
+    );
+  }
+  return (
+    <span data-saved-guide-fit="other" className="shrink-0 font-mono text-xs text-muted-foreground" title={entry.prUrl ? 'Written for another PR; opening it loads that PR' : 'Written for another review'}>
+      {entry.prUrl ? 'other PR · opens it' : 'other review'}
+    </span>
+  );
+}
+
 export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, launchJob, onBack, failure, onOpenFixedGuide, onOpenSavedGuide, launchOff = false }) => {
   // Engine/model resolution + launch-param shapes are shared with GuideView's
   // "Regenerate" hint via useGuideLaunch — this component keeps only the
@@ -308,12 +337,12 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
         Previous guides
       </div>
       <div className="divide-y divide-border/30 overflow-hidden rounded-lg border border-border/50 bg-card/50">
-        {savedGuides.map((entry) => (
+        {orderSavedGuides(savedGuides).map((entry) => (
           <div key={entry.id} className="group flex items-center gap-3 px-3.5 py-2.5">
             {/* On a phone the title takes its own line under the chip and dates, so it is never cut to a letter. */}
             <button
               type="button"
-              onClick={() => onOpenSavedGuide?.(`saved:${entry.id}`)}
+              onClick={() => onOpenSavedGuide?.(`saved:${entry.id}`, entry.prUrl)}
               className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 text-left sm:flex-nowrap"
             >
               <span className="shrink-0 rounded border border-border/50 bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
@@ -328,11 +357,7 @@ export const GuideEmptyState: React.FC<GuideEmptyStateProps> = ({ capabilities, 
               <span className="shrink-0 font-mono text-xs text-muted-foreground/60">
                 {entry.progress.reviewed}/{entry.progress.total}
               </span>
-              {entry.moved && (
-                <span className="shrink-0 font-mono text-xs text-amber-600/80 dark:text-amber-500/70" title="The diff has changed since this guide was generated">
-                  diff changed
-                </span>
-              )}
+              <SavedGuideFit entry={entry} />
             </button>
             <button
               type="button"

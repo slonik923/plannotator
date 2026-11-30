@@ -1,33 +1,46 @@
 import type { SavedGuideListEntry, SavedGuideWhere } from '@plannotator/shared/guide';
+import { samePR } from './guideForPR';
 
 export const GUIDE_SEARCH_THRESHOLD = 8;
 
+/** `stack`: a guide of another PR in this stack, opened by loading that PR. */
+export type GuideGroupKey = SavedGuideWhere | 'stack';
+
 export interface GuideGroup {
-  key: SavedGuideWhere;
+  key: GuideGroupKey;
   label: string;
   entries: SavedGuideListEntry[];
 }
 
-export function guideGroupLabel(key: SavedGuideWhere, prMode: boolean): string {
+export function guideGroupLabel(key: GuideGroupKey, prMode: boolean): string {
   if (key === 'diff') return 'This diff';
   if (key === 'target') return prMode ? 'This PR' : 'This branch';
+  if (key === 'stack') return 'Other PRs in this stack';
   return 'Earlier';
 }
 
 export function groupSavedGuides(
   entries: readonly SavedGuideListEntry[],
-  { prMode, query = '' }: { prMode: boolean; query?: string },
+  { prMode, query = '', stackPrUrls = [] }: { prMode: boolean; query?: string; stackPrUrls?: readonly string[] },
 ): GuideGroup[] {
   const q = query.trim().toLowerCase();
   const matching = q
     ? entries.filter((e) => e.title.toLowerCase().includes(q) || e.label.toLowerCase().includes(q))
     : entries;
-  const order: SavedGuideWhere[] = ['diff', 'target', 'other'];
+  // Stack guides follow the stack's order (base first), each PR's newest guide first.
+  const stackIndex = (e: SavedGuideListEntry) => (e.prUrl ? stackPrUrls.findIndex((url) => samePR(url, e.prUrl)) : -1);
+  const groupOf = (e: SavedGuideListEntry): GuideGroupKey => {
+    const where = e.where ?? 'other';
+    return where === 'other' && stackIndex(e) >= 0 ? 'stack' : where;
+  };
+  const order: GuideGroupKey[] = ['diff', 'target', 'stack', 'other'];
   return order
     .map((key) => ({
       key,
       label: guideGroupLabel(key, prMode),
-      entries: matching.filter((e) => (e.where ?? 'other') === key).sort((a, b) => b.savedAt - a.savedAt),
+      entries: matching
+        .filter((e) => groupOf(e) === key)
+        .sort((a, b) => (key === 'stack' ? stackIndex(a) - stackIndex(b) : 0) || b.savedAt - a.savedAt),
     }))
     .filter((group) => group.entries.length > 0);
 }

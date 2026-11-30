@@ -86,6 +86,9 @@ import { useCodeAnnotationDraft, type CodeDraftMergeItems, type CodeDraftTargetS
 import { useGitAdd } from './hooks/useGitAdd';
 import { useHasSavedGuides } from './hooks/guide/useHasSavedGuides';
 import { generateId } from './utils/generateId';
+import { pickGuideForPR, planGuideOpen, prKey, samePR } from './utils/guideForPR';
+import { GuideStackScopeNotice } from './components/guide/GuideStackScopeNotice';
+import type { SavedGuideListEntry } from '@plannotator/shared/guide';
 import { parseDiagramEngineUrls } from './utils/diagramEngine';
 import { parseSemDiffAdvert } from './semDiff/protocol';
 import { createSemDiffClient } from './semDiff/semDiffClient';
@@ -2587,16 +2590,86 @@ const ReviewApp: React.FC = () => {
     setGuideOpen((prev) => !prev);
   }, []);
 
-  // A `saved:{id}` guide has no AgentJobInfo, so GuideScreen's context match
-  // passes trivially (unknown ids are tolerated by design, for the demo path).
-  // Without this, switching PR or worktree while a saved guide is open would
-  // leave it mounted over the NEW context's diff with a stale `moved` flag.
-  // Clear it on any review-context switch — simplest and predictable; the
-  // user can reopen it from the Previous guides list. Live job ids are left
-  // alone: GuideScreen's own matchesContext already handles them.
+  // A saved guide draws its code from the diff on screen, so it belongs to one
+  // PR compared against the PR below it. Opening another PR's guide loads that
+  // PR first; opening one from the whole-stack view goes back to the layer
+  // first (planGuideOpen). The guide to open waits here until the switch lands.
+  const pendingGuideOpenRef = useRef<{ jobId: string; prUrl: string } | null>(null);
+  // The saved guide last open for each PR, so leaving the whole-stack view or
+  // coming back to a PR reopens the guide the reviewer was reading there.
+  const lastGuideByPRRef = useRef(new Map<string, string>());
+  const guideOpenRef = useRef(guideOpen);
+  guideOpenRef.current = guideOpen;
+  const activeGuideJobIdRef = useRef(activeGuideJobId);
+  activeGuideJobIdRef.current = activeGuideJobId;
+  const guideScope = prStackInfo ? prDiffScope : undefined;
+  // The PR below this one ("#1204"), what the layer view compares against.
+  const guideLayerTarget = useMemo(() => {
+    const nodes = prStackTree?.nodes ?? [];
+    const index = nodes.findIndex(node => node.isCurrent);
+    const parent = index > 0 ? nodes[index - 1] : null;
+    if (!parent) return prStackInfo?.baseBranch ?? null;
+    return parent.isDefaultBranch || parent.number == null ? parent.branch : `#${parent.number}`;
+  }, [prStackTree, prStackInfo]);
+  const guideStackPrUrls = useMemo(
+    () => (prStackTree?.nodes ?? []).flatMap(node => (!node.isDefaultBranch && !node.isCurrent && node.url ? [node.url] : [])),
+    [prStackTree],
+  );
+  const rememberGuideForPR = useCallback((prUrl: string, jobId: string) => {
+    if (jobId.startsWith('saved:')) lastGuideByPRRef.current.set(prKey(prUrl), jobId);
+  }, []);
+  const handleOpenSavedGuide = useCallback((jobId: string, guidePrUrl?: string) => {
+    const plan = planGuideOpen({ guidePrUrl, currentPrUrl: prMetadata?.url, scope: guideScope });
+    if (plan.kind === 'open') {
+      if (prMetadata?.url) rememberGuideForPR(prMetadata.url, jobId);
+      handleOpenGuide(jobId);
+      return;
+    }
+    pendingGuideOpenRef.current = { jobId, prUrl: plan.prUrl };
+    setGuideOpen(true);
+    if (plan.kind === 'switch-pr') void handlePRSwitch(plan.prUrl);
+    else void handlePRDiffScopeSelect('layer');
+  }, [prMetadata?.url, guideScope, rememberGuideForPR, handleOpenGuide, handlePRSwitch, handlePRDiffScopeSelect]);
+
+  // On a switch of PR, compare target or worktree, a saved guide never stays
+  // over a diff it was not written for (it has no AgentJobInfo, so
+  // GuideScreen's context match would let it through). While the guide is
+  // open, the new PR's guide takes its place: the one asked for, else the one
+  // last read there, else its newest saved guide. The whole-stack view has
+  // none (GuideStackScopeNotice says so). Live job ids are left alone:
+  // GuideScreen's own matchesContext handles them.
   useEffect(() => {
+    const url = prMetadata?.url;
+    const pending = pendingGuideOpenRef.current;
+    if (pending && url && samePR(pending.prUrl, url) && guideScope !== 'full-stack') {
+      pendingGuideOpenRef.current = null;
+      rememberGuideForPR(url, pending.jobId);
+      handleOpenGuide(pending.jobId);
+      return;
+    }
     setActiveGuideJobId(prev => (prev?.startsWith('saved:') ? null : prev));
-  }, [prMetadata?.url, activeWorktreePath]);
+    if (!guideOpenRef.current || !url || guideScope === 'full-stack') return;
+    const remembered = lastGuideByPRRef.current.get(prKey(url));
+    if (remembered) {
+      handleOpenGuide(remembered);
+      return;
+    }
+    let alive = true;
+    fetch('/api/guides')
+      .then(res => (res.ok ? res.json() : null))
+      .then((list: unknown) => {
+        if (!alive || !Array.isArray(list) || activeGuideJobIdRef.current || !guideOpenRef.current) return;
+        const pick = pickGuideForPR(list as SavedGuideListEntry[], url);
+        if (pick) {
+          rememberGuideForPR(url, `saved:${pick.id}`);
+          handleOpenGuide(`saved:${pick.id}`);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [prMetadata?.url, guideScope, activeWorktreePath, handleOpenGuide, rememberGuideForPR]);
 
   // Auto-switch to the guide takeover when a guide job completes. On an SSE
   // snapshot that already contains a done guide job (e.g. a page reload while
@@ -4916,7 +4989,8 @@ const ReviewApp: React.FC = () => {
     prMode: !!prMetadata,
     contextKey: `${prMetadata?.url ?? ''}|${activeWorktreePath ?? ''}|${gitContext?.currentBranch ?? ''}`,
     jobs: agentJobs.jobs,
-    onOpenGuide: handleOpenGuide,
+    stackPrUrls: guideStackPrUrls,
+    onOpenSavedGuide: handleOpenSavedGuide,
     openDiffFile,
     navigateToAnnotation: handleNavigateToAnnotation,
   });
@@ -6858,6 +6932,13 @@ const ReviewApp: React.FC = () => {
               inert={isCompactTransientSurfaceOpen || undefined}
               aria-hidden={isCompactTransientSurfaceOpen || undefined}
             >
+              {guideScope === 'full-stack' && guideLayerTarget && (
+                <GuideStackScopeNotice
+                  layerTarget={guideLayerTarget}
+                  disabled={isSwitchingPRScope}
+                  onShowLayer={() => void handlePRDiffScopeSelect('layer')}
+                />
+              )}
               <GuideScreen
                 activeGuideJobId={activeGuideJobId}
                 jobs={agentJobs.jobs}
@@ -6866,7 +6947,7 @@ const ReviewApp: React.FC = () => {
                 killJob={agentJobs.killJob}
                 onClose={() => setGuideOpen(false)}
                 onOpenFixedGuide={handleOpenGuide}
-                onOpenSavedGuide={handleOpenGuide}
+                onOpenSavedGuide={handleOpenSavedGuide}
                 launchOff={!aiUIEnabled}
                 onMarkFilesViewed={handleGuideMarkFilesViewed}
                 viewedReady={reviewProgressStatus !== 'loading'}
