@@ -1065,3 +1065,4 @@ packages/ui/components/comments/CommentsBeside.dom.test.tsx
 packages/ui/components/comments/CommentsViewControl.dom.test.tsx
 packages/inbox/components/InlineDiagrams.test.tsx
 packages/review-editor/components/Reactions.test.tsx
+packages/review-editor/components/ReviewSubmissionDialog.pending.test.tsx

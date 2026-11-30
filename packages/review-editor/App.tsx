@@ -210,6 +210,7 @@ import {
   ReviewSubmissionDialog,
   buildPlatformReviewBody,
   buildReviewSubmission,
+  type PendingReviewInfo,
   type ReviewSubmission,
   type SubmissionTarget,
 } from './components/ReviewSubmissionDialog';
@@ -5331,7 +5332,10 @@ const ReviewApp: React.FC = () => {
 
       // For approve, only post to the currently viewed PR.
       // For comment with no targets but a general comment, create a minimal target.
-      let targets = plan.targets;
+      // The person chose to discard their pending review on GitHub: each target carries it; otherwise the server joins it.
+      let targets = discardPendingRef.current
+        ? plan.targets.map(target => (pendingReviewsRef.current[target.prUrl] ? { ...target, pendingReview: 'discard' as const } : target))
+        : plan.targets;
       if (action === 'approve' || (targets.length === 0 && generalComment?.trim())) {
         const currentTarget = plan.targets.find(t => t.prUrl === prMetadata?.url);
         targets = currentTarget ? [currentTarget] : [{
@@ -5435,6 +5439,31 @@ const ReviewApp: React.FC = () => {
     void handlePlatformAction(action, plan, generalComment, pendingTab);
   }, [platformOpenPR, platformLabel, handlePlatformAction]);
 
+  // The person's own pending review on GitHub, per target PR: GitHub allows one, so it is submitted together with this
+  // review, or discarded when they choose so in the dialog (never silently).
+  const [pendingReviews, setPendingReviews] = useState<Record<string, PendingReviewInfo>>({});
+  const [discardPending, setDiscardPending] = useState(false);
+  const pendingReviewsRef = useRef(pendingReviews);
+  pendingReviewsRef.current = pendingReviews;
+  const discardPendingRef = useRef(discardPending);
+  discardPendingRef.current = discardPending;
+  const loadPendingReviews = useCallback((plan: ReviewSubmission) => {
+    setPendingReviews({});
+    setDiscardPending(false);
+    if (prMetadata?.platform !== 'github') return;
+    const urls = [...new Set(plan.targets.map(t => t.prUrl).filter(Boolean))];
+    if (urls.length === 0 && prMetadata.url) urls.push(prMetadata.url);
+    for (const prUrl of urls) {
+      void fetch(`/api/pr-pending-review?url=${encodeURIComponent(prUrl)}`)
+        .then(res => (res.ok ? res.json() : null))
+        .then((data: { pending?: PendingReviewInfo | null } | null) => {
+          if (!data?.pending) return;
+          setPendingReviews(prev => ({ ...prev, [prUrl]: { comments: data.pending!.comments ?? [] } }));
+        })
+        .catch(() => {});
+    }
+  }, [prMetadata]);
+
   const openPlatformDialog = useCallback((action: PRReviewAction, chooseEvent = false) => {
     const diffPaths = new Set(files.map(f => f.path));
     const prMeta = prMetadata ? {
@@ -5494,7 +5523,8 @@ const ReviewApp: React.FC = () => {
     }
     setPlatformGeneralComment(seededGeneralComment);
     setPlatformCommentDialog({ action, plan, chooseEvent });
-  }, [allAnnotations, visibleEditorAnnotations, files, prMetadata, visibleDescriptionAnnotations, visibleCommentAnnotations, prContext?.body, platformReviewRecovery]);
+    loadPendingReviews(plan);
+  }, [loadPendingReviews, allAnnotations, visibleEditorAnnotations, files, prMetadata, visibleDescriptionAnnotations, visibleCommentAnnotations, prContext?.body, platformReviewRecovery]);
 
   // --- PR6 (§3.4): platform mode adopts the control's SHAPE ----------------
   // The same DecisionSpec, with NO composer or confirm items: every id opens
@@ -6916,6 +6946,9 @@ const ReviewApp: React.FC = () => {
           recoveryPersistsRefresh={platformRecoveryPersistsRefresh}
           mrLabel={mrLabel}
           platformLabel={platformLabel}
+          pendingReviews={pendingReviews}
+          discardPending={discardPending}
+          onDiscardPendingChange={setDiscardPending}
         />
       </div>
 

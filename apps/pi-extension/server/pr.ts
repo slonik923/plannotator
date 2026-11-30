@@ -35,6 +35,9 @@ import {
 	getUser as getUserCore,
 	markPRFilesViewed as markPRFilesViewedCore,
 	submitPRReview as submitPRReviewCore,
+	fetchPendingReview as fetchPendingReviewCore,
+	type PendingReview,
+	type PendingReviewChoice,
 } from "../generated/pr-provider.ts";
 
 const nodeCommandRuntime: PRRuntime = {
@@ -162,6 +165,7 @@ export function submitPRReview(
 	body: string,
 	fileComments: PRReviewFileComment[],
 	fileLevelComments: PRReviewFileLevelComment[] = [],
+	options: { pendingReview?: PendingReviewChoice } = {},
 ): Promise<PRReviewSubmissionResult> {
 	return submitPRReviewCore(
 		prRuntime,
@@ -171,7 +175,13 @@ export function submitPRReview(
 		body,
 		fileComments,
 		fileLevelComments,
+		options,
 	);
+}
+
+/** The person's unsubmitted review on the PR (GitHub), shown in the submit dialog. */
+export function fetchPRPendingReview(ref: PRRef): Promise<PendingReview | null> {
+	return fetchPendingReviewCore(prRuntime, ref);
 }
 
 export function fetchPRViewedFiles(ref: PRRef): Promise<Record<string, boolean>> {

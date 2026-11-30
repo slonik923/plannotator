@@ -46,6 +46,13 @@ export interface SubmissionTarget {
   status: 'pending' | 'success' | 'partial' | 'failed' | 'blocked';
   error?: string;
   partial?: PRReviewSubmissionPartial;
+  /** The person chose to discard their pending review on GitHub before this one posts (else it is joined and submitted). */
+  pendingReview?: 'discard';
+}
+
+/** The person's own unsubmitted review on GitHub for a target PR (GET /api/pr-pending-review). */
+export interface PendingReviewInfo {
+  comments: Array<{ path: string; line: number | null; body: string }>;
 }
 
 export interface OrphanedFindings {
@@ -66,6 +73,8 @@ export interface PRActionRequest {
   fileComments: SubmissionTarget['fileComments'];
   fileLevelComments?: PRReviewFileLevelComment[];
   targetPrUrl?: string;
+  /** GitHub: discard the person's pending review first; absent, it is joined and submitted with this one. */
+  pendingReview?: 'discard';
 }
 
 type ReviewPlatform = Platform;
@@ -98,6 +107,10 @@ interface ReviewSubmissionDialogProps {
   platformLabel: string;
   /** The PR this goes on, when no comment target names it (the Inbox's Post). */
   postingTo?: string;
+  /** The person's pending review on GitHub, per PR url: posted together with this one unless discarded. */
+  pendingReviews?: Readonly<Record<string, PendingReviewInfo>>;
+  discardPending?: boolean;
+  onDiscardPendingChange?: (discard: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,6 +323,7 @@ export function buildPRActionRequest(
     fileComments: retry?.fileComments ?? target.fileComments,
     ...(fileLevelComments.length > 0 ? { fileLevelComments } : {}),
     ...(target.prUrl ? { targetPrUrl: target.prUrl } : {}),
+    ...(target.pendingReview === 'discard' ? { pendingReview: 'discard' as const } : {}),
   };
 }
 
@@ -482,6 +496,9 @@ export function ReviewSubmissionDialog({
   mrLabel,
   platformLabel,
   postingTo,
+  pendingReviews,
+  discardPending = false,
+  onDiscardPendingChange,
 }: ReviewSubmissionDialogProps) {
   const isCompactTouchLayout = useCompactTouchLayout();
   const generalCommentRef = useRef<HTMLTextAreaElement>(null);
@@ -771,6 +788,35 @@ export function ReviewSubmissionDialog({
             </div>
           </div>
         )}
+
+        {/* The person's pending review on GitHub: submitted together, unless they choose to discard it */}
+        {pendingReviews && Object.keys(pendingReviews).length > 0 && (() => {
+          const comments = Object.values(pendingReviews).flatMap((p) => p.comments);
+          return (
+            <div data-pending-review="" className="mb-3 p-3 rounded-md bg-muted/50 border border-border">
+              <div className="text-xs text-foreground mb-1">
+                {discardPending
+                  ? `Your pending review on ${platformLabel} (${comments.length} comment${comments.length !== 1 ? 's' : ''}) will be discarded before posting.`
+                  : `You have a pending review with ${comments.length} comment${comments.length !== 1 ? 's' : ''} on ${platformLabel}; they will be submitted together.`}
+              </div>
+              {comments.length > 0 && (
+                <ul className="mb-2 flex flex-col gap-0.5">
+                  {comments.map((c, i) => (
+                    <li key={i} className="text-xs text-muted-foreground truncate">
+                      <span className="font-mono">{c.line ? `${c.path}:${c.line}` : c.path}</span>{' · '}{c.body.split('\n', 1)[0]}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {onDiscardPendingChange && (
+                <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none">
+                  <input type="checkbox" checked={discardPending} onChange={(e) => onDiscardPendingChange(e.target.checked)} className="rounded border-border" data-pending-review-discard="" />
+                  Discard them
+                </label>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Open PR checkbox */}
         <label data-pn-touch-target className="flex items-center gap-2 text-sm text-muted-foreground mb-4 cursor-pointer select-none">

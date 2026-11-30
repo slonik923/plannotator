@@ -201,6 +201,7 @@ import {
 	parsePRUrl,
 	prCommandRuntime,
 	submitPRReview,
+	fetchPRPendingReview,
 } from "./pr.ts";
 import { getRepoInfo } from "./project.ts";
 import {
@@ -3549,6 +3550,8 @@ export async function startReviewServer(options: {
 					body.body as string,
 					fileComments,
 					fileLevelComments,
+					// The person's pending review on GitHub: joined and submitted with this one, or discarded when they chose so.
+					{ pendingReview: body.pendingReview === "discard" ? "discard" : "reuse" },
 				);
 				console.error(`[pr-action] ${submission.status === "complete" ? "Success" : "Partial success"}`);
 				prContextLive.refreshAfterWrite(targetUrl, targetRef);
@@ -3557,6 +3560,20 @@ export async function startReviewServer(options: {
 				const message = err instanceof Error ? err.message : "Failed to submit PR review";
 				console.error(`[pr-action] Failed: ${message}`);
 				json(res, { error: message }, 500);
+			}
+		} else if (url.pathname === "/api/pr-pending-review" && req.method === "GET") {
+			// The person's own unsubmitted review on the PR (GitHub), shown in the submit dialog before posting.
+			if (!isPRMode || !prMeta || !prRef) {
+				json(res, { error: "Not in PR mode" }, 400);
+				return;
+			}
+			const target = url.searchParams.get("url");
+			const cached = target ? prSwitchCache.get(target) : undefined;
+			const ref = cached ? prRefFromMetadata(cached.metadata) : prRef;
+			try {
+				json(res, { pending: await fetchPRPendingReview(ref) });
+			} catch {
+				json(res, { pending: null });
 			}
 		} else if (url.pathname === "/api/pr-viewed" && req.method === "POST") {
 			if (!isPRMode || !prMeta || !prRef) {

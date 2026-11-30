@@ -16,7 +16,7 @@
  * browser-safe.
  */
 
-import { checkGhAuth, getGhUser, fetchGhPR, fetchGhPRContext, fetchGhRequestedReviewers, fetchGhPRFileContent, fetchGhPRFileBytes, submitGhPRReview, foldFileLevelComments, fetchGhPRViewedFiles, markGhFilesViewed, fetchGhPRStack, fetchGhPRList, fetchGhPRTree, upsertGhDescriptionSection, upsertGhMarkedComment } from "./pr-github";
+import { checkGhAuth, getGhUser, fetchGhPR, fetchGhPRContext, fetchGhRequestedReviewers, fetchGhPRFileContent, fetchGhPRFileBytes, submitGhPRReview, foldFileLevelComments, fetchGhPRViewedFiles, markGhFilesViewed, fetchGhPRStack, fetchGhPRList, fetchGhPRTree, upsertGhDescriptionSection, upsertGhMarkedComment, fetchGhPendingReview, type PendingReview, type PendingReviewChoice } from "./pr-github";
 import { checkGlAuth, getGlUser, fetchGlMR, fetchGlMRContext, fetchGlFileContent, fetchGlFileBytes, submitGlMRReview, fetchGlTree, upsertGlDescriptionSection, upsertGlMarkedNote } from "./pr-gitlab";
 import { fetchGlMRList, fetchGlMRStack } from "./pr-gitlab-stack";
 import { checkBbAuth, getBbUser, fetchBbPR, fetchBbPRContext, fetchBbFileContent, fetchBbFileBytes, submitBbPRReview, fetchBbPRList, fetchBbTree } from "./pr-bitbucket";
@@ -31,7 +31,7 @@ import type { BitbucketPRRef, ForgejoPRRef, GithubPRRef, GitlabMRRef, Platform, 
 export * from "./pr-types";
 // GitLab's JSON diff entries as one unified patch (the Inbox's stack diff reads a compare through it).
 export { entryMissingContent as glEntryMissingContent, parsePaginatedArray, reconstructPatch as reconstructGitlabPatch, type GitLabDiffEntry } from "./pr-gitlab";
-export { entryMissingContent as ghEntryMissingContent, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
+export { entryMissingContent as ghEntryMissingContent, reconstructGhPatch, type GitHubFileEntry, type PendingReview, type PendingReviewChoice } from "./pr-github";
 export { fetchBbPRCard } from "./pr-bitbucket";
 
 // --- Provider contract ---
@@ -56,7 +56,11 @@ export interface PRProvider<R extends PRRef = PRRef> {
     body: string,
     fileComments: PRReviewFileComment[],
     fileLevelComments: PRReviewFileLevelComment[],
+    /** GitHub: what to do with the person's pending review on the PR. Other platforms ignore it. */
+    options?: { pendingReview?: PendingReviewChoice },
   ): Promise<PRReviewSubmissionResult>;
+  /** The person's unsubmitted review on the PR (GitHub). Absent: never one. */
+  fetchPendingReview?(runtime: PRRuntime, ref: R): Promise<PendingReview | null>;
   /** Server-side per-file viewed state. Absent: no viewed sync. */
   fetchViewedFiles?(runtime: PRRuntime, ref: R): Promise<Record<string, boolean>>;
   markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<void>;
@@ -88,6 +92,7 @@ const githubProvider: PRProvider<GithubPRRef> = {
   fetchFileContent: fetchGhPRFileContent,
   fetchFileBytes: fetchGhPRFileBytes,
   submitReview: submitGhPRReview,
+  fetchPendingReview: fetchGhPendingReview,
   fetchViewedFiles: fetchGhPRViewedFiles,
   markFilesViewed: markGhFilesViewed,
   fetchStack: fetchGhPRStack,
@@ -236,8 +241,15 @@ export async function submitPRReview(
   body: string,
   fileComments: PRReviewFileComment[],
   fileLevelComments: PRReviewFileLevelComment[] = [],
+  options: { pendingReview?: PendingReviewChoice } = {},
 ): Promise<PRReviewSubmissionResult> {
-  return getPRProvider(ref).submitReview(runtimeFor(runtime, ref), ref, headSha, action, body, fileComments, fileLevelComments);
+  return getPRProvider(ref).submitReview(runtimeFor(runtime, ref), ref, headSha, action, body, fileComments, fileLevelComments, options);
+}
+
+/** The person's unsubmitted review on the PR, shown before posting (GitHub; null elsewhere or when none). */
+export async function fetchPendingReview(runtime: PRRuntime, ref: PRRef): Promise<PendingReview | null> {
+  const provider = getPRProvider(ref);
+  return provider.fetchPendingReview ? provider.fetchPendingReview(runtimeFor(runtime, ref), ref) : null;
 }
 
 /**

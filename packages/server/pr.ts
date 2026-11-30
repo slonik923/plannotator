@@ -43,6 +43,9 @@ import {
   fetchPRFileBytes as fetchPRFileBytesCore,
   fetchPRTree as fetchPRTreeCore,
   submitPRReview as submitPRReviewCore,
+  fetchPendingReview as fetchPendingReviewCore,
+  type PendingReview,
+  type PendingReviewChoice,
   fetchPRViewedFiles as fetchPRViewedFilesCore,
   markPRFilesViewed as markPRFilesViewedCore,
   fetchPRStack as fetchPRStackCore,
@@ -187,8 +190,14 @@ export function submitPRReview(
   body: string,
   fileComments: PRReviewFileComment[],
   fileLevelComments: PRReviewFileLevelComment[] = [],
+  options: { pendingReview?: PendingReviewChoice } = {},
 ): Promise<PRReviewSubmissionResult> {
-  return submitPRReviewCore(runtime, ref, headSha, action, body, fileComments, fileLevelComments);
+  return submitPRReviewCore(runtime, ref, headSha, action, body, fileComments, fileLevelComments, options);
+}
+
+/** The person's unsubmitted review on the PR (GitHub), shown in the submit dialog. */
+export function fetchPRPendingReview(ref: PRRef): Promise<PendingReview | null> {
+  return fetchPendingReviewCore(runtime, ref);
 }
 
 export function fetchPRViewedFiles(

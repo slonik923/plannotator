@@ -876,6 +876,65 @@ const ADD_FILE_THREAD_MUTATION = `mutation($reviewId: ID!, $path: String!, $body
   }
 }`;
 
+const ADD_LINE_THREAD_MUTATION = `mutation($reviewId: ID!, $path: String!, $body: String!, $line: Int!, $side: DiffSide!, $startLine: Int, $startSide: DiffSide) {
+  addPullRequestReviewThread(input: { pullRequestReviewId: $reviewId, path: $path, body: $body, line: $line, side: $side, startLine: $startLine, startSide: $startSide }) {
+    thread { id }
+  }
+}`;
+
+/** The person's own unsubmitted review on a PR, with the comments it holds (GitHub keeps one per person per PR). */
+export interface PendingReview {
+  id: number;
+  nodeId: string;
+  body: string;
+  comments: Array<{ path: string; line: number | null; body: string }>;
+}
+
+/**
+ * The viewer's PENDING review on the PR, if any (GitHub shows a pending
+ * review only to its author), with its comments. Null when there is none or it
+ * cannot be read.
+ */
+export async function fetchGhPendingReview(runtime: PRRuntime, ref: GhPRRef): Promise<PendingReview | null> {
+  const reviewsEndpoint = `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}/reviews`;
+  const listed = await runtime.runCommand("gh", hostnameArgs(ref.host, ["api", "--paginate", "--slurp", reviewsEndpoint]));
+  if (listed.exitCode !== 0) return null;
+  let pending: { id?: unknown; node_id?: unknown; body?: unknown } | undefined;
+  try {
+    const pages = JSON.parse(listed.stdout) as unknown;
+    const reviews = (Array.isArray(pages) ? pages.flat() : []) as Array<{ state?: string; id?: unknown; node_id?: unknown; body?: unknown }>;
+    pending = reviews.find((r) => r?.state === "PENDING");
+  } catch {
+    return null;
+  }
+  if (!pending || typeof pending.id !== "number" || typeof pending.node_id !== "string") return null;
+  const listedComments = await runtime.runCommand("gh", hostnameArgs(ref.host, ["api", "--paginate", "--slurp", `${reviewsEndpoint}/${pending.id}/comments`]));
+  let comments: PendingReview["comments"] = [];
+  if (listedComments.exitCode === 0) {
+    try {
+      const pages = JSON.parse(listedComments.stdout) as unknown;
+      comments = ((Array.isArray(pages) ? pages.flat() : []) as Array<{ path?: unknown; line?: unknown; original_line?: unknown; body?: unknown }>)
+        .filter((c) => typeof c?.path === "string" && typeof c?.body === "string")
+        .map((c) => ({
+          path: c.path as string,
+          line: typeof c.line === "number" ? c.line : typeof c.original_line === "number" ? c.original_line : null,
+          body: c.body as string,
+        }));
+    } catch {
+      comments = [];
+    }
+  }
+  return { id: pending.id, nodeId: pending.node_id, body: typeof pending.body === "string" ? pending.body : "", comments };
+}
+
+/** GitHub refused a new review because the person already has a pending one on this PR. */
+function isPendingReviewConflict(result: CommandResult): boolean {
+  return result.exitCode !== 0 && /one pending review/i.test(`${result.stdout}\n${result.stderr}`);
+}
+
+/** What to do with the viewer's pending review when posting: add to it and submit it (default), or discard it first. */
+export type PendingReviewChoice = "reuse" | "discard";
+
 const PENDING_REVIEW_REMAINS =
   "A pending review remains on the pull request; submit or discard it on GitHub before retrying.";
 
@@ -959,6 +1018,7 @@ export async function submitGhPRReview(
   body: string,
   fileComments: PRReviewFileComment[],
   fileLevelComments: PRReviewFileLevelComment[] = [],
+  options: { pendingReview?: PendingReviewChoice } = {},
 ): Promise<PRReviewSubmissionResult> {
   if (!runtime.runCommandWithInput) {
     throw new Error("Runtime does not support stdin input; cannot submit PR review");
@@ -969,6 +1029,22 @@ export async function submitGhPRReview(
   const api = (endpoint: string, method: string, input: unknown) =>
     run("gh", hostnameArgs(ref.host, ["api", endpoint, "--method", method, "--input", "-"]), JSON.stringify(input));
 
+  // GitHub allows one pending review per person per PR: creating another is a 422. When the person chose to discard
+  // theirs (the submit dialog showed it), it goes first. Otherwise, a create refused for that reason joins it: this
+  // review's comments are added to it and it is submitted with this event, so its own comments go out too.
+  if (options.pendingReview === "discard") {
+    const existing = await fetchGhPendingReview(runtime, ref);
+    if (existing) {
+      const deleted = await runtime.runCommand("gh", hostnameArgs(ref.host, ["api", `${reviewsEndpoint}/${existing.id}`, "--method", "DELETE"]));
+      if (deleted.exitCode !== 0) throw new Error(`Failed to discard the pending review: ${commandError(deleted)}`);
+    }
+  }
+  const joinPending = async (refused: CommandResult): Promise<PRReviewSubmissionResult | null> => {
+    if (!isPendingReviewConflict(refused)) return null;
+    const existing = await fetchGhPendingReview(runtime, ref);
+    return existing ? submitIntoPendingReview(run, runtime, ref, existing, event, body, fileComments, fileLevelComments) : null;
+  };
+
   const submitAtomic = async (reviewBody: string): Promise<PRReviewSubmissionResult> => {
     const result = await api(reviewsEndpoint, "POST", {
       commit_id: headSha,
@@ -977,6 +1053,8 @@ export async function submitGhPRReview(
       comments: fileComments,
     });
     if (result.exitCode !== 0) {
+      const joined = await joinPending(result);
+      if (joined) return joined;
       throw new Error(`Failed to submit PR review: ${commandError(result)}`);
     }
     return { status: "complete" };
@@ -1002,6 +1080,10 @@ export async function submitGhPRReview(
     }
   }
   if (reviewId === undefined || reviewNodeId === undefined) {
+    if (created.exitCode !== 0) {
+      const joined = await joinPending(created);
+      if (joined) return joined;
+    }
     if (created.exitCode === 0) {
       // A pending review may exist but we cannot address it; do not post a
       // second review on top of it.
@@ -1071,6 +1153,59 @@ export async function submitGhPRReview(
     }
     throw new Error(`Failed to submit PR review: ${message}`);
   }
+  return { status: "complete" };
+}
+
+/** Adds this review's comments to the person's pending review, then submits it with the event and body. */
+async function submitIntoPendingReview(
+  run: NonNullable<PRRuntime["runCommandWithInput"]>,
+  runtime: PRRuntime,
+  ref: GhPRRef,
+  pending: PendingReview,
+  event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
+  body: string,
+  fileComments: PRReviewFileComment[],
+  fileLevelComments: PRReviewFileLevelComment[],
+): Promise<PRReviewSubmissionResult> {
+  const graphql = (query: string, variables: Record<string, unknown>) =>
+    run("gh", hostnameArgs(ref.host, ["api", "graphql", "--input", "-"]), JSON.stringify({ query, variables }));
+  const threadAdded = (result: { exitCode: number; stdout: string }) => {
+    if (result.exitCode !== 0) return false;
+    try {
+      const parsed = JSON.parse(result.stdout);
+      return (!Array.isArray(parsed?.errors) || parsed.errors.length === 0) && typeof parsed?.data?.addPullRequestReviewThread?.thread?.id === "string";
+    } catch {
+      return false;
+    }
+  };
+  const folded: PRReviewFileLevelComment[] = [];
+  for (const c of fileComments) {
+    const added = await graphql(ADD_LINE_THREAD_MUTATION, {
+      reviewId: pending.nodeId,
+      path: c.path,
+      body: c.body,
+      line: c.line,
+      side: c.side,
+      ...(c.start_line !== undefined ? { startLine: c.start_line, startSide: c.start_side ?? c.side } : {}),
+    });
+    if (!threadAdded(added)) folded.push({ path: c.path, body: `Line ${c.line}: ${c.body}` });
+  }
+  for (const c of fileLevelComments) {
+    if (!threadAdded(await graphql(ADD_FILE_THREAD_MUTATION, { reviewId: pending.nodeId, path: c.path, body: c.body }))) folded.push(c);
+  }
+  let submitBody = foldFileLevelComments([pending.body, body].filter((b) => b.trim()).join("\n\n"), folded);
+  if (event !== "APPROVE" && submitBody.trim().length === 0) submitBody = COMMENT_BODY_PLACEHOLDER;
+  const reviewsEndpoint = `repos/${ref.owner}/${ref.repo}/pulls/${ref.number}/reviews`;
+  const submitted = await run(
+    "gh",
+    hostnameArgs(ref.host, ["api", `${reviewsEndpoint}/${pending.id}/events`, "--method", "POST", "--input", "-"]),
+    JSON.stringify({ event, body: submitBody }),
+  );
+  if (submitted.exitCode !== 0) {
+    // The person's pending review (and what was added to it) stays for them to submit on GitHub.
+    throw new Error(`Failed to submit PR review: ${commandError(submitted)}. ${PENDING_REVIEW_REMAINS}`);
+  }
+  void runtime;
   return { status: "complete" };
 }
 

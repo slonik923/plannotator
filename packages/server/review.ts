@@ -182,7 +182,7 @@ import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, lo
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "@plannotator/shared/feedback-archive";
 import { isFaviconStyle, type FaviconStyle } from "@plannotator/shared/favicon";
-import { type PRMetadata, type PRRef, type PRReviewFileComment, type PRStackTree, type PRListItem, fetchPR, fetchPRFileContent, fetchPRFileBytes, fetchPRTree, fetchPRContext, submitPRReview, parseFileLevelComments, parsePRReviewAction, fetchPRViewedFiles, markPRFilesViewed, fetchPRStack, fetchPRList, getPRUser, parsePRUrl, prRefFromMetadata, isSameProject, getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, prCommandRuntime } from "./pr";
+import { type PRMetadata, type PRRef, type PRReviewFileComment, type PRStackTree, type PRListItem, fetchPR, fetchPRFileContent, fetchPRFileBytes, fetchPRTree, fetchPRContext, submitPRReview, fetchPRPendingReview, parseFileLevelComments, parsePRReviewAction, fetchPRViewedFiles, markPRFilesViewed, fetchPRStack, fetchPRList, getPRUser, parsePRUrl, prRefFromMetadata, isSameProject, getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, prCommandRuntime } from "./pr";
 import {
   PR_CONTEXT_HEARTBEAT_COMMENT,
   PR_CONTEXT_HEARTBEAT_INTERVAL_MS,
@@ -4450,6 +4450,7 @@ export async function startReviewServer(
                 fileComments: PRReviewFileComment[];
                 fileLevelComments?: unknown;
                 targetPrUrl?: string;
+                pendingReview?: unknown;
               };
               // Stale-tab guard: a tab of an earlier session on this port must
               // not post a review to the platform as if it were this one's.
@@ -4496,6 +4497,8 @@ export async function startReviewServer(
                 body.body,
                 body.fileComments,
                 fileLevelComments,
+                // The person's pending review on GitHub: joined and submitted with this one, or discarded when they chose so.
+                { pendingReview: body.pendingReview === "discard" ? "discard" : "reuse" },
               );
 
               console.error(`[pr-action] ${submission.status === "complete" ? "Success" : "Partial success"}`);
@@ -4506,6 +4509,22 @@ export async function startReviewServer(
                 err instanceof Error ? err.message : "Failed to submit PR review";
               console.error(`[pr-action] Failed: ${message}`);
               return Response.json({ error: message }, { status: 500 });
+            }
+          }
+
+          // API: the person's own unsubmitted review on the PR (GitHub), shown in the submit dialog before posting.
+          if (url.pathname === "/api/pr-pending-review" && req.method === "GET") {
+            if (!isPRMode || !prMetadata) {
+              return Response.json({ error: "Not in PR mode" }, { status: 400 });
+            }
+            const target = url.searchParams.get("url");
+            const cached = target ? prSwitchCache.get(target) : undefined;
+            const ref = cached ? prRefFromMetadata(cached.metadata) : prRef!;
+            try {
+              const pending = await fetchPRPendingReview(ref);
+              return Response.json({ pending });
+            } catch {
+              return Response.json({ pending: null });
             }
           }
 
