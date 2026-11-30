@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CodeAnnotation, Annotation, CommentAnnotation } from '../types';
 import { getDraftTransport, type DraftTransport } from './useAnnotationDraft';
 import { flushBeforeReload } from '../utils/beforeReload';
+import { stableReviewAnnotationId } from '@plannotator/core/external-annotation';
 
 const DEBOUNCE_MS = 500;
 /** Bound on one read of a switched-onto target's draft (#1590). */
@@ -69,6 +70,67 @@ function readDraftGeneration(value: unknown): number | null {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
+/**
+ * The reviewer's own work in a draft: what they wrote (no `source`), and a
+ * comment made from a note (`fromNote` / `forClaude`, even when the agent's
+ * wording replaced it). Posted annotations (an agent's notes, a tool's
+ * findings) are kept by the server per review target and come back by
+ * themselves, so a draft neither saves nor offers them.
+ */
+export function isOwnDraftAnnotation(a: Pick<CodeAnnotation, 'source' | 'fromNote' | 'forClaude'>): boolean {
+  return !a.source || !!a.fromNote || !!a.forClaude;
+}
+
+function ownCodeAnnotations(value: unknown): CodeAnnotation[] {
+  return Array.isArray(value) ? (value as CodeAnnotation[]).filter((a) => !!a && typeof a === 'object' && isOwnDraftAnnotation(a)) : [];
+}
+
+/**
+ * Ids a draft kept for its posted annotations (hidden or shown notes) as the
+ * server names them now: an older draft held copies with random ids, which
+ * map to their stable id (`stableReviewAnnotationId`); a stable id stays.
+ */
+export function migrateNoteIds(ids: string[], draftAnnotations: unknown): string[] {
+  if (ids.length === 0 || !Array.isArray(draftAnnotations)) return ids;
+  const stable = new Map<string, string>();
+  for (const a of draftAnnotations as CodeAnnotation[]) {
+    if (!a || typeof a !== 'object' || !a.source || typeof a.id !== 'string') continue;
+    stable.set(a.id, stableReviewAnnotationId({
+      source: a.source,
+      filePath: a.filePath,
+      side: a.side,
+      lineStart: a.lineStart,
+      lineEnd: a.lineEnd,
+      type: a.type,
+      kind: a.kind,
+      text: a.text ?? a.suggestedCode,
+    }));
+  }
+  return [...new Set(ids.map((id) => stable.get(id) ?? id))];
+}
+
+/**
+ * The reviewer's own work in a stored draft they have not answered (the
+ * recovery dialog still open, or not yet shown), minus what the session
+ * already holds: carried into every save until they restore or dismiss it.
+ */
+export function unansweredDraftItems(
+  pending: { codeAnnotations?: unknown; descriptionAnnotations?: unknown; commentAnnotations?: unknown } | null | undefined,
+  annotations: readonly { id: string }[],
+  descriptionAnnotations: readonly { id: string }[],
+  commentAnnotations: readonly { id: string }[],
+): { code: CodeAnnotation[]; description: Annotation[]; comments: CommentAnnotation[] } {
+  if (!pending) return { code: [], description: [], comments: [] };
+  const held = new Set([...annotations, ...descriptionAnnotations, ...commentAnnotations].map((a) => a.id));
+  const fresh = <T extends { id: string }>(value: unknown): T[] =>
+    Array.isArray(value) ? (value as T[]).filter((a) => !!a && typeof a === 'object' && typeof a.id === 'string' && !held.has(a.id)) : [];
+  return {
+    code: ownCodeAnnotations(pending.codeAnnotations).filter((a) => !held.has(a.id)),
+    description: fresh<Annotation>(pending.descriptionAnnotations),
+    comments: fresh<CommentAnnotation>(pending.commentAnnotations),
+  };
+}
+
 /** A saved list of ids, keeping only strings (a draft is data from disk). */
 function idList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : [];
@@ -99,7 +161,8 @@ function readContextNotes(data: DraftData | null, enabled: boolean): CodeAnnotat
 
 function buildDraftBanner(data: DraftData | null, persistViewedFiles: boolean): CodeDraftBanner | null {
   if (!data) return null;
-  const count = (Array.isArray(data.codeAnnotations) ? data.codeAnnotations.length : 0)
+  // Only the reviewer's own work counts: posted annotations come back from the server.
+  const count = ownCodeAnnotations(data.codeAnnotations).length
     + (Array.isArray(data.descriptionAnnotations) ? data.descriptionAnnotations.length : 0)
     + (Array.isArray(data.commentAnnotations) ? data.commentAnnotations.length : 0);
   const viewedCount = persistViewedFiles && Array.isArray(data.viewedFiles) ? data.viewedFiles.length : 0;
@@ -252,6 +315,8 @@ export function useCodeAnnotationDraft({
   loadTimeoutRef.current = targetLoadTimeoutMs;
   const onMergeRef = useRef(onDraftTargetMerge);
   onMergeRef.current = onDraftTargetMerge;
+  const hiddenIdsRef = useRef(0);
+  hiddenIdsRef.current = (hiddenNoteIds?.size ?? 0) + (shownNoteIds?.size ?? 0);
   const onHiddenLoadedRef = useRef(onHiddenNoteIdsLoaded);
   onHiddenLoadedRef.current = onHiddenNoteIdsLoaded;
   const restoreContextRef = useRef(onRestoreContextNotes);
@@ -306,8 +371,8 @@ export function useCodeAnnotationDraft({
         if (generation !== null) {
           draftGenerationRef.current = Math.max(draftGenerationRef.current, generation);
         }
-        const loadedHidden = idList(data?.hiddenNoteIds);
-        const loadedShown = idList(data?.shownNoteIds);
+        const loadedHidden = migrateNoteIds(idList(data?.hiddenNoteIds), data?.codeAnnotations);
+        const loadedShown = migrateNoteIds(idList(data?.shownNoteIds), data?.codeAnnotations);
         if (loadedHidden.length > 0 || loadedShown.length > 0) onHiddenLoadedRef.current?.(loadedHidden, loadedShown);
         const liveContext = latestRef.current.contextNotes;
         const recoveredContext = restoreSavedContext(data);
@@ -348,7 +413,16 @@ export function useCodeAnnotationDraft({
     if (annotations.some((a) => !a.source) || descriptionAnnotations.length > 0 || commentAnnotations.length > 0 || hiddenCount > 0) hasHadAnnotationsRef.current = true;
 
     const hadContext = hasHadContextRef.current;
-    const isEmpty = !hasContext && annotations.length === 0 && descriptionAnnotations.length === 0 && commentAnnotations.length === 0 && hiddenCount === 0 && (!persistViewedFiles || viewedFiles.size === 0);
+    // Posted annotations are not the draft's: the server keeps them per review target.
+    // A stored draft the reviewer has not answered yet (neither restored nor
+    // dismissed) keeps its own work in every save: a save made before they
+    // decide (hidden notes applied at load, another tab, a reload) must never
+    // write a draft with fewer of their comments than it held.
+    const pending = unansweredDraftItems(draftDataRef.current, annotations, descriptionAnnotations, commentAnnotations);
+    const own = [...annotations.filter(isOwnDraftAnnotation), ...pending.code];
+    const keptDescription = [...descriptionAnnotations, ...pending.description];
+    const keptComments = [...commentAnnotations, ...pending.comments];
+    const isEmpty = !hasContext && own.length === 0 && keptDescription.length === 0 && keptComments.length === 0 && hiddenCount === 0 && (!persistViewedFiles || viewedFiles.size === 0);
     // Leave an unrestored draft alone while this page has never had content.
     if (isEmpty && !hasHadAnnotationsRef.current && !hadContext) return;
 
@@ -383,10 +457,10 @@ export function useCodeAnnotationDraft({
       }
 
       const payload: DraftData = {
-        codeAnnotations: annotations,
+        codeAnnotations: own,
         ...(hadContext && { contextNotes: contextNotes ?? [] }),
-        descriptionAnnotations,
-        commentAnnotations,
+        descriptionAnnotations: keptDescription,
+        commentAnnotations: keptComments,
         ...(persistViewedFiles ? { viewedFiles: [...viewedFiles] } : {}),
         ...(persistViewedFiles && autoViewSuppressed && autoViewSuppressed.size > 0
           ? { autoViewSuppressed: [...autoViewSuppressed] }
@@ -462,7 +536,7 @@ export function useCodeAnnotationDraft({
     setDraftBanner(null);
     draftDataRef.current = null;
     return {
-      annotations: data?.codeAnnotations ?? [],
+      annotations: ownCodeAnnotations(data?.codeAnnotations),
       descriptionAnnotations: data?.descriptionAnnotations ?? [],
       commentAnnotations: data?.commentAnnotations ?? [],
       patchChanged: data?.patchChanged === true,
@@ -483,9 +557,12 @@ export function useCodeAnnotationDraft({
     setDraftBanner(null);
     draftDataRef.current = null;
     const seq = switchSeqRef.current;
-    transportRef.current.remove(deletedGeneration, { keepalive: false }).catch(error => {
-      reportTargetChanged(error, seq);
-    });
+    transportRef.current.remove(deletedGeneration, { keepalive: false })
+      // Dismiss discards the reviewer's comments, not the notes they hid: those (applied at load) are saved again.
+      .then(() => { if ((hiddenIdsRef.current ?? 0) > 0) setSaveNudge((n) => n + 1); })
+      .catch(error => {
+        reportTargetChanged(error, seq);
+      });
   }, []);
 
   // Unmount supersedes any in-flight target read, so a retry never fires
@@ -507,12 +584,17 @@ export function useCodeAnnotationDraft({
     // A failed/superseded request did not adopt another target. Its current
     // draft may still be loading (or unreadable); retain that write protection.
     if (!state) return;
+    // A restore banner belongs to the target that offered it. An unanswered
+    // draft belongs to the target left behind, where the flush before the
+    // switch kept it whole: it is not offered or carried here.
     if (latestRef.current.contextNotes !== undefined) {
-      // A restore banner belongs to the target that offered it.
       draftDataRef.current = null;
       setDraftBanner(null);
       hasHadContextRef.current = false;
       hasHadAnnotationsRef.current = false;
+    } else if (draftDataRef.current) {
+      draftDataRef.current = null;
+      setDraftBanner(null);
     }
     // An applied switch supersedes the page-load read (its seq guard drops
     // the result), so it must open autosave itself. A failed/superseded
@@ -557,11 +639,11 @@ export function useCodeAnnotationDraft({
         (Array.isArray(items) ? items : []).filter((item) => !skip.has(item.id));
       if (restoreSavedContext(draft)) skippedWhileAwaitingRef.current = true;
       const items: CodeDraftMergeItems = {
-        annotations: fresh(draft.codeAnnotations),
+        annotations: fresh(ownCodeAnnotations(draft.codeAnnotations)),
         descriptionAnnotations: fresh(draft.descriptionAnnotations),
         commentAnnotations: fresh(draft.commentAnnotations),
-        ...(idList(draft.hiddenNoteIds).length > 0 ? { hiddenNoteIds: idList(draft.hiddenNoteIds) } : {}),
-        ...(idList(draft.shownNoteIds).length > 0 ? { shownNoteIds: idList(draft.shownNoteIds) } : {}),
+        ...(idList(draft.hiddenNoteIds).length > 0 ? { hiddenNoteIds: migrateNoteIds(idList(draft.hiddenNoteIds), draft.codeAnnotations) } : {}),
+        ...(idList(draft.shownNoteIds).length > 0 ? { shownNoteIds: migrateNoteIds(idList(draft.shownNoteIds), draft.codeAnnotations) } : {}),
         patchChanged: draft.patchChanged === true,
       };
       if (items.hiddenNoteIds || items.shownNoteIds) onHiddenLoadedRef.current?.(items.hiddenNoteIds ?? [], items.shownNoteIds ?? []);
