@@ -30,9 +30,9 @@ describe('a chapter that holds only parts of a file lists only the notes inside 
     expect(ids(groupChapterNotes(annotations, chapterFiles, 'used-by', ranges))).toEqual(['used-a']);
   });
 
-  test('a note on the other side, or on the whole file, is not in a ranged chapter', () => {
+  test('a note on the other side is not in a ranged chapter; a note on the whole file is in every chapter showing it', () => {
     const old = [ann({ id: 'old-side', type: 'note', kind: 'risk', filePath: 'src/a.ts', lineStart: 4, lineEnd: 4, side: 'old' }), ann({ id: 'file-level', type: 'note', kind: 'risk', filePath: 'src/a.ts', scope: 'file', lineStart: 0, lineEnd: 0 })];
-    expect(groupChapterNotes(old, ['src/a.ts'], 'notes', ranges)).toEqual([]);
+    expect(groupChapterNotes(old, ['src/a.ts'], 'notes', ranges).flatMap((g) => g.notes.map((n) => n.id))).toEqual(['file-level']);
     expect(groupChapterNotes(old, ['src/a.ts'], 'notes').flatMap((g) => g.notes.map((n) => n.id)).sort()).toEqual(['file-level', 'old-side']);
   });
 });

@@ -267,7 +267,7 @@ export interface DiffResult {
 // never posted to GitHub or another forge.
 export type CodeAnnotationType = 'comment' | 'suggestion' | 'concern' | 'note';
 /** Known note kinds. Any other string is allowed (shown capitalised). */
-export type KnownNoteKind = 'risk' | 'question' | 'why' | 'reuse' | 'used-by';
+export type KnownNoteKind = 'check' | 'risk' | 'question' | 'why' | 'reuse' | 'used-by';
 /** The note a comment was made from (kept on the comment for context). */
 export interface CommentFromNote {
   id: string;

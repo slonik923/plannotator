@@ -10,7 +10,7 @@ import { noteKindColor } from '@plannotator/ui/components/NoteKindBadge';
 import { isAwaitingWording, noteKindLabel } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
 import { TextLinkOriginProvider } from './TextLinks';
-import { CommentFromNoteMeta, HiddenNoteMarker, NoteRowActions, NoteStatusChip } from './NoteParts';
+import { CommentFromNoteMeta, CompactNoteRow, HiddenNoteMarker } from './NoteParts';
 
 interface InlineAnnotationProps {
   metadata: DiffAnnotationMetadata;
@@ -51,51 +51,27 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
     const status = noteActions?.statuses.get(metadata.annotationId);
     return (
       <TextLinkOriginProvider value={filePath ? { filePath, line: metadata.line } : null}>
-      <div
-        className={`review-comment is-note group${isSelected ? ' is-selected' : ''}`}
-        style={{ '--kc': noteKindColor(metadata.noteKind) } as React.CSSProperties}
-        data-annotation-id={metadata.annotationId}
-        data-annotation-type="note"
-        onClick={() => onSelect(metadata.annotationId)}
+      <CompactNoteRow
+        id={metadata.annotationId}
+        kind={metadata.noteKind}
+        text={metadata.text}
+        postedAt={metadata.postedAt}
+        status={status}
+        selected={isSelected}
+        onSelect={onSelect}
+        onComment={() => onEdit(metadata.annotationId)}
+        onHide={noteActions ? () => noteActions.hideNote(metadata.annotationId) : undefined}
+        onReveal={noteActions?.revealAnnotation}
       >
-        <div className="grid grid-cols-[7.5em_minmax(0,1fr)] items-baseline gap-x-2.5">
-          <div className="flex min-w-0 flex-col items-start gap-0.5">
-            <span
-              data-note-kind={metadata.noteKind?.trim() || undefined}
-              className="max-w-full truncate font-sans text-[10.5px] font-semibold uppercase leading-[1.7] tracking-[0.04em]"
-              style={{ color: noteKindColor(metadata.noteKind) }}
-            >
-              {noteKindLabel(metadata.noteKind)}
-            </span>
-            {metadata.postedAt && (
-              <span data-comment-posted="" className="flex-none rounded-full border border-border px-1.5 text-[10px] leading-snug text-muted-foreground" title="Posted to the pull request">Posted</span>
-            )}
-            {status && <NoteStatusChip status={status} onReveal={noteActions?.revealAnnotation} />}
+        {metadata.reasoning && (
+          <div className="review-comment-reasoning mt-1 text-xs leading-relaxed text-muted-foreground/60">{metadata.reasoning}</div>
+        )}
+        {metadata.suggestedCode && (
+          <div className="mt-2">
+            <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
           </div>
-          <div className="min-w-0">
-            {metadata.text && (
-              <ClampedCommentBody className="review-comment-body">
-                {/* A float the size of the hover actions: the first line wraps around it, so they never cover text and add no height. */}
-                <span aria-hidden="true" className="float-right h-[1.2em] w-[7.5rem]" />
-                {renderInlineMarkdown(metadata.text)}
-              </ClampedCommentBody>
-            )}
-            {metadata.reasoning && (
-              <div className="review-comment-reasoning mt-1 text-xs leading-relaxed text-muted-foreground/60">{metadata.reasoning}</div>
-            )}
-            {metadata.suggestedCode && (
-              <div className="mt-2">
-                <SuggestionBlock code={metadata.suggestedCode} originalCode={metadata.originalCode} filePath={filePath} />
-              </div>
-            )}
-          </div>
-        </div>
-        <NoteRowActions
-          onComment={() => onEdit(metadata.annotationId)}
-          onHide={noteActions ? () => noteActions.hideNote(metadata.annotationId) : undefined}
-          selected={isSelected}
-        />
-      </div>
+        )}
+      </CompactNoteRow>
       </TextLinkOriginProvider>
     );
   }

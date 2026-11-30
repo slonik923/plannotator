@@ -8,7 +8,7 @@ import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
 import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
 import { TextLinkOriginProvider } from './TextLinks';
-import { CommentFromNoteMeta, HiddenNoteMarker, NoteCardActions } from './NoteParts';
+import { CommentFromNoteMeta, CompactNoteRow, HiddenNoteMarker, NoteCardActions } from './NoteParts';
 import { CommentActions } from './CommentActions';
 import { FileNameChip } from './FileNameChip';
 import { commentCopyText } from '../utils/annotationDisplay';
@@ -95,6 +95,27 @@ export const FileCommentCard: React.FC<{
   // A note the reviewer hid one by one: a compact marker in its place.
   if (isNote && comment.noteCollapsed && noteActions) {
     return <HiddenNoteMarker id={comment.id} kind={comment.kind} text={comment.text} onShow={noteActions.showNote} />;
+  }
+
+  // A note on the whole file: the same compact row as a note on a line, until Comment opens its box below.
+  if (isNote && !isEditing) {
+    return (
+      <TextLinkOriginProvider value={comment.filePath ? { filePath: comment.filePath } : null}>
+        <CompactNoteRow
+          id={comment.id}
+          kind={comment.kind}
+          text={comment.text}
+          postedAt={comment.postedAt}
+          status={noteActions?.statuses.get(comment.id)}
+          selected={isSelected}
+          wholeFile
+          onSelect={onSelect}
+          onComment={() => { setDraft(comment.text ?? ''); setForClaudeDraft(''); setIsEditing(true); setCollapsed(false); }}
+          onHide={noteActions ? () => noteActions.hideNote(comment.id) : undefined}
+          onReveal={noteActions?.revealAnnotation}
+        />
+      </TextLinkOriginProvider>
+    );
   }
 
   const saveEdit = () => {

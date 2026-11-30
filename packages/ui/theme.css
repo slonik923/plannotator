@@ -740,6 +740,8 @@
      * Mid lightness, so the dot and left border show on light and dark
      * surfaces alike; the badge's words are the theme's own foreground over a
      * faint tint, so they read as well as any text (noteKindColors.test.ts). */
+    /* check: what to look at closely in a chapter; the strongest of the kinds. */
+    --note-check: oklch(0.66 0.21 45);
     --note-risk: oklch(0.64 0.20 25);
     --note-question: oklch(0.72 0.16 75);
     --note-why: oklch(0.62 0.17 255);

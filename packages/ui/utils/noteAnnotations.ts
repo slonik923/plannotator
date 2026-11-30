@@ -85,6 +85,7 @@ export function isAwaitingWording(
 }
 
 export const KNOWN_NOTE_KINDS: readonly KnownNoteKind[] = [
+  'check',
   'risk',
   'question',
   'why',
@@ -93,6 +94,7 @@ export const KNOWN_NOTE_KINDS: readonly KnownNoteKind[] = [
 ];
 
 const KIND_LABELS: Record<KnownNoteKind, string> = {
+  check: 'Check',
   risk: 'Risk',
   question: 'Question',
   why: 'Why',
