@@ -208,7 +208,7 @@ import { isWSL } from "./browser";
 import { getExtraMarkdownExtensions } from "@plannotator/shared/resolve-file";
 import { handleOpenInApps, handleOpenIn } from "./open-in";
 import { resolveWorkspaceFilePath, type LocalWorkspaceReview, type WorkspaceDiffType } from "./review-workspace";
-import { handleCodeNavResolve, handleCodeNavHover, extractChangedFiles } from "./code-nav";
+import { handleCodeNavResolve, handleCodeNavHover, extractChangedFiles, laterPRsOfStack } from "./code-nav";
 import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "@plannotator/shared/repo-file";
 import { readRepoWorkingTreeFile } from "@plannotator/shared/repo-files-node";
 import { decodeBunText } from "./git";
@@ -3937,7 +3937,8 @@ export async function startReviewServer(
               return Response.json({ error: "Local checkout unavailable" }, { status: 400 });
             }
             const changedFiles = extractChangedFiles(currentPatch);
-            return handleCodeNavResolve(req, navCwd, changedFiles);
+            // A stacked PR: a symbol a later PR adds is looked for at that PR's head.
+            return handleCodeNavResolve(req, navCwd, changedFiles, prMetadata ? laterPRsOfStack(prStackTree?.nodes) : undefined);
           }
 
           // API: Code navigation hover card (same guards as /resolve — the

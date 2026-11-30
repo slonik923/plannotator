@@ -516,6 +516,8 @@ export interface DiffAnnotationMetadata {
   noteKind?: string;
   /** A hidden note: drawn as a compact marker. */
   noteCollapsed?: boolean;
+  /** The annotation's last line: where links in its text start a lookup. */
+  line?: number;
   /** A comment made from a note: that note's kind and text. */
   fromNote?: CommentFromNote;
   /** The comment's instruction for the agent's wording. */

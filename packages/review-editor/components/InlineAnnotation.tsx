@@ -9,6 +9,7 @@ import { isAgentGeneratedFinding } from '../utils/explainFinding';
 import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
 import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
+import { TextLinkOriginProvider } from './TextLinks';
 import { CommentFromNoteMeta, HiddenNoteMarker, NoteCardActions } from './NoteParts';
 
 interface InlineAnnotationProps {
@@ -48,6 +49,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
   const waiting = isAwaitingWording({ type: metadata.type, fromNote: metadata.fromNote, text: metadata.text, forClaude: metadata.forClaude });
 
   return (
+    <TextLinkOriginProvider value={filePath ? { filePath, line: metadata.line } : null}>
     <div
       className={`review-comment group${isNote ? ' is-note' : ''}${isSelected ? ' is-selected' : ''}`}
       data-annotation-id={metadata.annotationId}
@@ -108,5 +110,6 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
         selected={isSelected}
       />}
     </div>
+    </TextLinkOriginProvider>
   );
 };

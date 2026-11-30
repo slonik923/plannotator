@@ -31,6 +31,22 @@ export interface CodeNavLocation {
   line: number;
   column: number;
   snippet: string;
+  /**
+   * The one definition to jump to when there are several (`rankDefinitions`):
+   * the only one in a file this review changes, else the only one left once
+   * test files are set aside. Absent when none is clearly first.
+   */
+  primary?: true;
+  /** Found only at the head of a later PR in the stack (`laterPRDefinitions`): that PR. */
+  inLaterPR?: { number: number; url: string };
+}
+
+/** A PR above the current one in its stack, whose head a lookup may search (`resolveInLaterPRs`). */
+export interface CodeNavLaterPR {
+  number: number;
+  url: string;
+  /** Its head branch on the remote. */
+  branch: string;
 }
 
 export interface CodeNavResponse {
@@ -40,6 +56,12 @@ export interface CodeNavResponse {
   references: CodeNavLocation[];
   stats: { elapsedMs: number; capped: boolean };
   searchScope: "head";
+  /**
+   * Nothing is defined at the current PR's head, but a later PR of its stack
+   * adds it: those definitions, each marked `inLaterPR`. Additive: absent
+   * otherwise, and never mixed into `definitions` (their files may not exist here).
+   */
+  laterPRDefinitions?: CodeNavLocation[];
 }
 
 export interface CodeNavRuntime {
@@ -208,8 +230,9 @@ const DEFINITION_PATTERNS: DefinitionPatternSet[] = [
       { pattern: String.raw`(?:export\s+)?(?:let|var)\s+SYMBOL\s*[=:]`, kind: "variable" },
       { pattern: String.raw`(?:export\s+)?class\s+SYMBOL\b`, kind: "class" },
       { pattern: String.raw`(?:export\s+)?interface\s+SYMBOL\b`, kind: "interface" },
-      { pattern: String.raw`(?:export\s+)?type\s+SYMBOL\b`, kind: "type" },
-      { pattern: String.raw`(?:export\s+)?enum\s+SYMBOL\b`, kind: "enum" },
+      // `type X =` / `type X<T> =`: never `type X,` inside an import or re-export's braces.
+      { pattern: String.raw`(?:export\s+)?(?:declare\s+)?type\s+SYMBOL\b\s*(?:<.*>)?\s*=`, kind: "type" },
+      { pattern: String.raw`(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+SYMBOL\b`, kind: "enum" },
       {
         pattern: String.raw`^\s+(?:(?:async|static|readonly|get|set|private|protected|public)\s+)+SYMBOL\s*[(<:]`,
         kind: "method",
@@ -425,6 +448,9 @@ export function parseRgJsonOutput(
 ): CodeNavLocation[] {
   const locations: CodeNavLocation[] = [];
   const originLocations: CodeNavLocation[] = [];
+  // Past the cap a much-used symbol (`isPresent`, hundreds of uses) would lose
+  // its own definition to rg's arbitrary order: definitions are still kept.
+  const lateDefinitions: CodeNavLocation[] = [];
   const lines = stdout.split("\n");
   // The origin path as it appears inside rg's JSON, so lines past the cap that
   // cannot be the origin file are skipped without being parsed.
@@ -433,10 +459,8 @@ export function parseRgJsonOutput(
     : "";
 
   for (const line of lines) {
-    if (locations.length >= PARSE_CAP) {
-      if (!originFilePath) break;
-      if (!line.includes(originInJson)) continue;
-    }
+    const pastCap = locations.length >= PARSE_CAP;
+    if (pastCap && lateDefinitions.length >= LATE_DEFINITION_CAP && (!originFilePath || !line.includes(originInJson))) continue;
     if (!line.trim()) continue;
 
     let parsed: { type: string; data: RgMatchData };
@@ -452,11 +476,14 @@ export function parseRgJsonOutput(
     const filePath = normalizeRgPath(d.path.text);
     // rg's parallel output order is arbitrary. Keep origin-file matches even
     // after the repository-wide cap, so ranking can still prefer that file.
-    const target = filePath === originFilePath ? originLocations : locations;
-    if (target.length >= PARSE_CAP) continue;
     const snippet = d.lines.text.trimEnd();
     const column = d.submatches?.[0]?.start ?? 0;
     const kind = classifyMatch(snippet, symbol, language);
+    let target = filePath === originFilePath ? originLocations : locations;
+    if (target.length >= PARSE_CAP) {
+      if (kind !== "definition" || lateDefinitions.length >= LATE_DEFINITION_CAP) continue;
+      target = lateDefinitions;
+    }
 
     target.push({
       kind,
@@ -468,8 +495,11 @@ export function parseRgJsonOutput(
     });
   }
 
-  return [...originLocations, ...locations].slice(0, PARSE_CAP);
+  return [...originLocations, ...lateDefinitions, ...locations].slice(0, PARSE_CAP + LATE_DEFINITION_CAP);
 }
+
+/** Definitions kept past `PARSE_CAP` (see `parseRgJsonOutput`). */
+const LATE_DEFINITION_CAP = 50;
 
 // ---------------------------------------------------------------------------
 // Match classification
@@ -487,6 +517,10 @@ export function classifyMatchDetailed(
 ): { kind: "definition" | "reference"; symbolKind: SymbolKind | null } {
   const escaped = escapeRegex(symbol);
 
+  // An import, a re-export, or one name of a multi-line import / export list
+  // names a definition that lives elsewhere: always a reference.
+  if (isImportOrReExport(snippet, escaped)) return { kind: "reference", symbolKind: null };
+
   if (language) {
     const langPatterns = DEFINITION_PATTERNS.find((p) =>
       p.languages.includes(language),
@@ -496,6 +530,9 @@ export function classifyMatchDetailed(
         const re = new RegExp(pattern.replace("SYMBOL", escaped));
         if (re.test(snippet)) return { kind: "definition", symbolKind: kind };
       }
+      // The language's own patterns are its whole story: the generic ones
+      // (`type X`, `interface X` anywhere on a line) would misread its imports.
+      return { kind: "reference", symbolKind: null };
     }
   }
 
@@ -505,6 +542,21 @@ export function classifyMatchDetailed(
   }
 
   return { kind: "reference", symbolKind: null };
+}
+
+/**
+ * `import …` (also `import type`, Python's `from x import y`), `export { … }
+ * from`, `export * from`, `export type { … } from`, `export { a, b };`, and a
+ * line inside a multi-line import or export list (`  type TenantScope,`).
+ */
+function isImportOrReExport(snippet: string, escapedSymbol: string): boolean {
+  const line = snippet.trim();
+  if (/^import\b/.test(line) && !/^import\s*\(/.test(line)) return true;
+  if (/^from\s+\S+\s+import\b/.test(line)) return true;
+  if (/^export\s+(?:type\s+)?(?:\*|\{)/.test(line)) return true;
+  if (/^\}?\s*from\s+['"]/.test(line)) return true;
+  // One specifier on a line of its own: `Name,`, `type Name,`, `Name as Other,`.
+  return new RegExp(String.raw`^(?:type\s+)?${escapedSymbol}(?:\s+as\s+[\w$]+)?\s*,?\s*\}?\s*(?:from\s+['"].*)?;?$`).test(line);
 }
 
 export function classifyMatch(
@@ -548,12 +600,70 @@ export function rankLocations(
 
   const sorted = [...locations].sort((a, b) => score(b) - score(a));
   const truncated = sorted.slice(0, cap);
+  // Every definition the search kept is ranked, even past the cap: one dropped
+  // for its references' sake is what made a symbol open References.
+  const allDefinitions = locations.filter((l) => l.kind === "definition");
+
+  const definitions = rankDefinitions(allDefinitions, context).slice(0, cap);
 
   return {
-    definitions: truncated.filter((l) => l.kind === "definition"),
-    references: truncated.filter((l) => l.kind === "reference"),
+    definitions,
+    references: truncated.filter((l) => l.kind === "reference").slice(0, Math.max(0, cap - definitions.length)),
     capped,
   };
+}
+
+/** How many leading directories two paths share. */
+function sharedDirectoryDepth(a: string, b: string): number {
+  const da = splitPath(a).slice(0, -1);
+  const db = splitPath(b).slice(0, -1);
+  let n = 0;
+  while (n < da.length && n < db.length && da[n] === db[n]) n++;
+  return n;
+}
+
+/**
+ * Definitions in order: one in a file this review changes first, then the
+ * same package or directory tree as the request's file (more shared leading
+ * directories first), then non-test before test files, then the shorter
+ * path. One is marked `primary` (the jump) when it is the only one in a
+ * changed file, or the only one left once test files are set aside.
+ * `confidence` says so: `likely` for that one (or a lone definition),
+ * `possible` for the rest.
+ */
+export function rankDefinitions(
+  definitions: CodeNavLocation[],
+  context: { sourceFilePath: string; changedFiles: string[]; isTestFile: boolean },
+): CodeNavLocation[] {
+  const changed = new Set(context.changedFiles);
+  const distinct = [...new Map(definitions.map((d) => [`${d.filePath}:${d.line}`, d])).values()];
+  const testRank = (d: CodeNavLocation) => (!context.isTestFile && isTestFile(d.filePath) ? 1 : 0);
+  const ordered = [...distinct].sort((a, b) =>
+    Number(changed.has(b.filePath)) - Number(changed.has(a.filePath)) ||
+    sharedDirectoryDepth(b.filePath, context.sourceFilePath) - sharedDirectoryDepth(a.filePath, context.sourceFilePath) ||
+    testRank(a) - testRank(b) ||
+    a.filePath.length - b.filePath.length ||
+    a.filePath.localeCompare(b.filePath) ||
+    a.line - b.line,
+  );
+  const inChanged = ordered.filter((d) => changed.has(d.filePath));
+  const nonTest = ordered.filter((d) => testRank(d) === 0);
+  const primary = ordered.length === 1
+    ? ordered[0]
+    : inChanged.length === 1
+      ? inChanged[0]
+      : nonTest.length === 1
+        ? nonTest[0]
+        : undefined;
+  return ordered.map((d) => {
+    const { primary: _stale, ...rest } = d;
+    const isPrimary = d === primary;
+    return {
+      ...rest,
+      confidence: isPrimary ? "likely" : "possible",
+      ...(isPrimary && ordered.length > 1 ? { primary: true as const } : {}),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -609,6 +719,14 @@ export function validateCodeNavRequest(
 // ---------------------------------------------------------------------------
 
 let rgAvailable: boolean | null = null;
+let rgCheckedAt = 0;
+
+/**
+ * How long a missing `rg` is believed missing. A found `rg` stays found for
+ * the process; a missing one is looked for again after this, so installing
+ * ripgrep while a review runs makes code navigation work without a restart.
+ */
+export const RG_RECHECK_MS = 30_000;
 
 export async function resolveCodeNav(
   runtime: CodeNavRuntime,
@@ -619,16 +737,25 @@ export async function resolveCodeNav(
    * Additive: hover passes a shorter timeout than Cmd+click's 5s, because a
    * 5s hover answer is useless. `/resolve` keeps the original default.
    */
-  options?: { timeoutMs?: number },
+  options?: {
+    timeoutMs?: number;
+    /**
+     * PRs above this one in its stack, nearest first. When nothing is defined
+     * at this head, their heads are searched too (`resolveInLaterPRs`): guide
+     * text often names what a later PR adds.
+     */
+    laterPRs?: readonly CodeNavLaterPR[];
+  },
 ): Promise<CodeNavResponse> {
   const start = Date.now();
 
-  if (rgAvailable === null) {
+  if (rgAvailable === null || (rgAvailable === false && start - rgCheckedAt >= RG_RECHECK_MS)) {
     const check = await runtime.runCommand("rg", ["--version"], {
       cwd,
       timeoutMs: 2000,
     });
     rgAvailable = check.exitCode === 0;
+    rgCheckedAt = start;
   }
 
   if (!rgAvailable) {
@@ -674,6 +801,10 @@ export async function resolveCodeNav(
     isTestFile: isTestFile(request.filePath),
   });
 
+  const laterPRDefinitions = ranked.definitions.length === 0 && options?.laterPRs?.length
+    ? await resolveInLaterPRs(runtime, request, cwd, options.laterPRs)
+    : [];
+
   return {
     backend: "search",
     complete: true,
@@ -681,11 +812,112 @@ export async function resolveCodeNav(
     references: ranked.references,
     searchScope: "head",
     stats: { elapsedMs: Date.now() - start, capped: ranked.capped },
+    ...(laterPRDefinitions.length > 0 ? { laterPRDefinitions } : {}),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Later PRs of a stack
+// ---------------------------------------------------------------------------
+
+/** Where a later PR's head is kept in the checkout's repository. */
+export function laterPRRefName(number: number): string {
+  return `refs/plannotator/stack/${number}`;
+}
+
+/** Each later PR's head, fetched once per checkout and process (null: it could not be fetched). */
+const laterPRRefs = new Map<string, Promise<string | null>>();
+
+export function resetLaterPRRefCache(): void {
+  laterPRRefs.clear();
+}
+
+async function hasCommit(runtime: CodeNavRuntime, cwd: string, ref: string): Promise<boolean> {
+  const check = await runtime.runCommand("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { cwd, timeoutMs: 5000 });
+  return check.exitCode === 0;
+}
+
+/** The later PR's head as a local ref: already there, else fetched shallowly (its branch, else GitHub's pull ref). */
+function ensureLaterPRRef(runtime: CodeNavRuntime, cwd: string, pr: CodeNavLaterPR): Promise<string | null> {
+  const key = `${cwd}\u0000${pr.number}`;
+  let pending = laterPRRefs.get(key);
+  if (pending) return pending;
+  pending = (async () => {
+    const ref = laterPRRefName(pr.number);
+    if (await hasCommit(runtime, cwd, ref)) return ref;
+    const sources = [`refs/heads/${pr.branch}`, ...(/github\.com\//.test(pr.url) ? [`refs/pull/${pr.number}/head`] : [])];
+    for (const source of sources) {
+      const fetched = await runtime.runCommand("git", ["fetch", "--depth=1", "--no-tags", "--quiet", "origin", `+${source}:${ref}`], { cwd, timeoutMs: 30_000 });
+      if (fetched.exitCode === 0 && await hasCommit(runtime, cwd, ref)) return ref;
+    }
+    return null;
+  })();
+  laterPRRefs.set(key, pending);
+  return pending;
+}
+
+/**
+ * Definitions of the request's symbol at the head of the nearest later PR
+ * that has one (`git grep` on its fetched head), each marked `inLaterPR`.
+ */
+export async function resolveInLaterPRs(
+  runtime: CodeNavRuntime,
+  request: CodeNavRequest,
+  cwd: string,
+  laterPRs: readonly CodeNavLaterPR[],
+): Promise<CodeNavLocation[]> {
+  for (const pr of laterPRs) {
+    const ref = await ensureLaterPRRef(runtime, cwd, pr);
+    if (!ref) continue;
+    const excludes = CODE_NAV_ALWAYS_IGNORED_DIRS.map((dir) => `:(exclude,glob)**/${dir}/**`);
+    const grep = await runtime.runCommand(
+      "git",
+      ["grep", "-n", "--column", "-w", "-I", "-F", "-e", request.symbol, ref, "--", ".", ...excludes],
+      { cwd, timeoutMs: 10_000 },
+    );
+    if (grep.exitCode !== 0) continue; // 1: no match
+    const definitions: CodeNavLocation[] = [];
+    for (const line of grep.stdout.split("\n")) {
+      if (!line.startsWith(`${ref}:`)) continue;
+      const m = /^([^:]+):(\d+):(\d+):(.*)$/.exec(line.slice(ref.length + 1));
+      if (!m) continue;
+      const [, filePath, lineNo, col, text] = m;
+      if (!isCodeNavPathAllowed(filePath!, request.filePath)) continue;
+      const snippet = text!.trimEnd();
+      if (classifyMatch(snippet, request.symbol, request.language) !== "definition") continue;
+      definitions.push({
+        kind: "definition",
+        confidence: "possible",
+        filePath: filePath!,
+        line: Number(lineNo),
+        column: Math.max(0, Number(col) - 1),
+        snippet: snippet.length > 200 ? snippet.slice(0, 200) + "…" : snippet,
+        inLaterPR: { number: pr.number, url: pr.url },
+      });
+    }
+    if (definitions.length > 0) return definitions;
+  }
+  return [];
+}
+
+/**
+ * The PRs above the current one in its stack (`PRStackTree` nodes after the
+ * current one, nearest first), the ones a lookup may search.
+ */
+export function laterPRsOfStack(
+  nodes: readonly { number?: number; url?: string; branch: string; isCurrent: boolean; isDefaultBranch: boolean; state?: string }[] | undefined | null,
+): CodeNavLaterPR[] {
+  if (!nodes) return [];
+  const current = nodes.findIndex((n) => n.isCurrent);
+  if (current < 0) return [];
+  return nodes.slice(current + 1).flatMap((n) =>
+    n.number && n.url && !n.isDefaultBranch && n.state !== "closed" ? [{ number: n.number, url: n.url, branch: n.branch }] : [],
+  );
 }
 
 export function resetRgCache(): void {
   rgAvailable = null;
+  rgCheckedAt = 0;
 }
 
 // ---------------------------------------------------------------------------

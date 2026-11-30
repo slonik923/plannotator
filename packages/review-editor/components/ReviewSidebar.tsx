@@ -10,6 +10,7 @@ import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
 import { isAwaitingWording, isNoteAnnotation } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
 import { CommentFromNoteMeta, NoteStatusChip } from './NoteParts';
+import { TextLinkOriginProvider } from './TextLinks';
 import { EditorAnnotationCard } from '@plannotator/ui/components/EditorAnnotationCard';
 import { CommentActions } from './CommentActions';
 import { commentCopyText } from '../utils/annotationDisplay';
@@ -427,8 +428,8 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
     const isGeneralScope = scope === 'general';
     const isNote = isNoteAnnotation(annotation);
     return (
+      <TextLinkOriginProvider key={annotation.id} value={annotation.filePath ? { filePath: annotation.filePath, ...(annotation.lineStart > 0 ? { line: annotation.lineStart } : {}) } : null}>
       <div
-        key={annotation.id}
         onClick={() => onNavigateToAnnotation(annotation.id)}
         data-annotation-type={isNote ? 'note' : undefined}
         className={`group relative p-2.5 rounded border cursor-pointer transition-colors duration-150 ${
@@ -572,6 +573,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           />
         )}
       </div>
+      </TextLinkOriginProvider>
     );
   }
 

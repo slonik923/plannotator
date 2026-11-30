@@ -18,6 +18,9 @@ import { buildDecisionSpec, type DecisionActionId, type DecisionMenuItem } from 
 import { filterHiddenNotes, isAwaitingWording, isNoteAnnotation, markHiddenNotes, noteGroup, noteStatuses, orderCommentsAfterNotes, withNoteHidden, withNoteShown, withoutNotes, type NoteIdState } from '@plannotator/ui/utils/noteAnnotations';
 import { applyAgentWordings, buildCommentFromNote, exportWordingRequests } from './utils/agentWording';
 import { NoteActionsProvider, type NoteActions } from './components/noteActions';
+import { LinkedCodeSpan, LinkedText, TextLinksProvider, type TextLinkOrigin, type TextLinksValue } from './components/TextLinks';
+import { prUrlFor, summarizeDefinitions, symbolLinkStep, textLinkRequestOrigin } from './utils/textLinks';
+import { GuideTextHooksContext, type GuideTextHooks } from '@plannotator/guide-viewer/renderInlineMarkdown';
 import { installPlainTextPaste } from '@plannotator/ui/utils/pasteInsert';
 import { DecisionControl, DecisionNoteDialog, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import {
@@ -4773,6 +4776,127 @@ const ReviewApp: React.FC = () => {
     notes: diffNotes,
   }), [hideNote, showNote, handleCommentFromNote, hiddenNoteIds, noteStatusById, handleNavigateToAnnotation, diffNotes]);
 
+  // --- Links in review text (guide prose, note text, the PR description): symbols through today's code
+  // navigation, review files through Go to File's jump, PR refs to their page or, in the stack, a switch in place.
+  const codeNavAvailable = !!(gitContext || agentCwd);
+  const reviewFilePaths = useMemo(() => files.map(f => f.path), [files]);
+  const lineInDiff = useCallback((path: string, line: number) => {
+    const file = files.find(f => f.path === path);
+    return !!file && isLineRangeInPatch(file.patch, line, line, 'new');
+  }, [files]);
+  // The lookup's origin: the file the words are about (a chapter's first file, a note's file and line), else the
+  // review's first file, so the search runs in its language.
+  const textLinkOrigin = useCallback((symbol: string, origin?: TextLinkOrigin): CodeNavRequest | null => {
+    const at = textLinkRequestOrigin(origin, reviewFilePaths);
+    return at ? { symbol, filePath: at.filePath, line: at.line, charStart: 0, side: 'new', language: detectLanguage(at.filePath) } : null;
+  }, [reviewFilePaths]);
+  // One lookup per symbol per diff, at most three at once: a guide never fires a burst of them. A lookup the backend
+  // could not run (no `rg`) is forgotten, so a later hover asks again once ripgrep is there.
+  const symbolLookups = useRef(new Map<string, Promise<{ definitions: CodeNavLocation[]; unavailable: boolean; later: CodeNavLocation[] }>>());
+  const lookupQueue = useRef<{ running: number; waiting: (() => void)[] }>({ running: 0, waiting: [] });
+  useEffect(() => { symbolLookups.current.clear(); }, [files, codeNavAvailable]);
+  const symbolDefinitions = useCallback((symbol: string, origin?: TextLinkOrigin): Promise<{ definitions: CodeNavLocation[]; unavailable: boolean; later: CodeNavLocation[] }> => {
+    let pending = symbolLookups.current.get(symbol);
+    if (pending) return pending;
+    const request = textLinkOrigin(symbol, origin);
+    if (!request || !codeNavAvailable) return Promise.resolve({ definitions: [], unavailable: false, later: [] });
+    const queue = lookupQueue.current;
+    pending = new Promise<void>(start => {
+      if (queue.running < 3) { queue.running += 1; start(); } else queue.waiting.push(() => { queue.running += 1; start(); });
+    }).then(async () => {
+      try {
+        const response = await fetch('/api/code-nav/resolve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) });
+        if (!response.ok) return { definitions: [], unavailable: false, later: [] };
+        const answer = (await response.json()) as CodeNavResponse;
+        const unavailable = answer.backend === 'unavailable';
+        if (unavailable) symbolLookups.current.delete(symbol);
+        return { definitions: answer.definitions ?? [], unavailable, later: answer.laterPRDefinitions ?? [] };
+      } catch {
+        symbolLookups.current.delete(symbol);
+        return { definitions: [], unavailable: false, later: [] };
+      } finally {
+        queue.running -= 1;
+        queue.waiting.shift()?.();
+      }
+    });
+    symbolLookups.current.set(symbol, pending);
+    return pending;
+  }, [codeNavAvailable, textLinkOrigin]);
+  const openTextSymbol = useCallback(async (symbol: string, origin?: TextLinkOrigin) => {
+    const request = textLinkOrigin(symbol, origin);
+    if (!request) return;
+    const ticket = takeJumpTicket();
+    const { definitions } = await symbolDefinitions(symbol, origin);
+    if (!jumpGate.current.live(ticket)) return;
+    stopJumpWatch.current?.();
+    // One definition: F12's jump (in the diff, the guide's chapter or All changes, the line selected; else its file),
+    // recorded in Back / Forward from where the person was. None or several: the references panel.
+    const step = symbolLinkStep(definitions, lineInDiff);
+    if (step.kind === 'references') {
+      openReferences(request);
+      return;
+    }
+    // A line outside the diff opens in a file tab, which the guide covers: leave the guide for it.
+    if (guideOpen && !step.inDiff) setGuideOpen(false);
+    jumpTo({ path: step.to.filePath, line: step.to.line, symbol }, 'definition');
+  }, [guideOpen, jumpTo, lineInDiff, openReferences, symbolDefinitions, takeJumpTicket, textLinkOrigin]);
+  // A review file named in text: at its line (Go to File's jump, in Back / Forward); with no line, its diff.
+  const openTextFile = useCallback((path: string, line?: number) => {
+    if (!line) {
+      if (guideOpen) handleGuideRevealFile(path);
+      else openDiffFile(path);
+      return;
+    }
+    if (guideOpen && !lineInDiff(path, line)) setGuideOpen(false);
+    jumpTo({ path, line }, 'file');
+  }, [guideOpen, handleGuideRevealFile, jumpTo, lineInDiff, openDiffFile]);
+  // "added in #N": a PR of the stack switches in place, then the file opens at the line once that PR's diff is here;
+  // any other PR opens its page.
+  const pendingLaterJump = useRef<{ url: string; path: string; line: number } | null>(null);
+  const openLaterPRDefinition = useCallback((pr: { number: number; url: string; filePath: string; line: number }) => {
+    const inStack = prStackTree?.nodes.some(n => n.url === pr.url);
+    if (!inStack) {
+      window.open(pr.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    pendingLaterJump.current = { url: pr.url, path: pr.filePath, line: pr.line };
+    handlePRSwitch(pr.url);
+  }, [handlePRSwitch, prStackTree]);
+  useEffect(() => {
+    const pending = pendingLaterJump.current;
+    if (!pending || prMetadata?.url !== pending.url || !files.some(f => f.path === pending.path)) return;
+    pendingLaterJump.current = null;
+    if (guideOpen && !lineInDiff(pending.path, pending.line)) setGuideOpen(false);
+    jumpTo({ path: pending.path, line: pending.line }, 'definition');
+  }, [files, prMetadata?.url, guideOpen, lineInDiff, jumpTo]);
+  const textLinks = useMemo<TextLinksValue>(() => ({
+    files: reviewFilePaths,
+    codeNav: codeNavAvailable,
+    lookupSymbol: async (symbol, origin) => {
+      const { definitions, unavailable, later } = await symbolDefinitions(symbol, origin);
+      const first = later.find(d => d.inLaterPR);
+      return {
+        ...summarizeDefinitions(definitions, lineInDiff),
+        ...(unavailable ? { unavailable } : {}),
+        ...(first?.inLaterPR ? { laterPR: { ...first.inLaterPR, filePath: first.filePath, line: first.line } } : {}),
+      };
+    },
+    openLaterPR: openLaterPRDefinition,
+    openSymbol: (symbol, origin) => { void openTextSymbol(symbol, origin); },
+    openFile: openTextFile,
+    prLink: (number) => {
+      const href = prUrlFor(prMetadata?.url, number);
+      const node = prStackTree?.nodes.find(n => n.number === number && n.url);
+      const current = prMetadata ? getPRNumber(prMetadata) === number : false;
+      const switchTo = node?.url && !current ? () => handlePRSwitch(node.url!) : undefined;
+      return href || switchTo ? { ...(href ? { href } : {}), ...(switchTo ? { switchTo } : {}) } : null;
+    },
+  }), [reviewFilePaths, codeNavAvailable, symbolDefinitions, lineInDiff, openTextSymbol, openTextFile, openLaterPRDefinition, prMetadata, prStackTree, handlePRSwitch]);
+  const guideTextHooks = useMemo<GuideTextHooks>(() => ({
+    code: (text, code, origin) => <LinkedCodeSpan text={text} origin={origin ? { filePath: origin } : null}>{code}</LinkedCodeSpan>,
+    text: (text) => <LinkedText text={text} />,
+  }), []);
+
   const agentsPanel = useAgentsPanelSlots({
     enabled: !!origin && agentJobs.capabilities?.available === true,
     prMode: !!prMetadata,
@@ -5759,10 +5883,11 @@ const ReviewApp: React.FC = () => {
   // Explorer keys (the `review-explorer` scope): never over a dialog, the
   // guide, or while the review is settling; only Go to File works from a text
   // field (as in VS Code), every other key leaves typing alone.
-  const canHandleExplorerKey = useCallback((event: KeyboardEvent, options: { inText?: boolean } = {}): boolean => {
+  const canHandleExplorerKey = useCallback((event: KeyboardEvent, options: { inText?: boolean; inGuide?: boolean } = {}): boolean => {
     if (event.defaultPrevented || !dockApi || isLoading) return false;
     if (submitted || isSendingFeedback || isApproving || isExiting || isPlatformActioning) return false;
-    if (guideOpen || goToFileOpen || openSettingsMenu || showDestinationMenu || platformCommentDialog || showExportModal || showNoAnnotationsDialog || showExitWarning) return false;
+    // F12 / ⇧F12 work in a guided review too (its diffs report the token under the pointer); the other keys do not.
+    if ((guideOpen && !options.inGuide) || goToFileOpen || openSettingsMenu || showDestinationMenu || platformCommentDialog || showExportModal || showNoAnnotationsDialog || showExitWarning) return false;
     if (hasActiveHistoryOverlay(document)) return false;
     const origin = event.composedPath?.()[0] ?? event.target;
     const typing = origin instanceof HTMLElement && (origin.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(origin.tagName));
@@ -5789,11 +5914,11 @@ const ReviewApp: React.FC = () => {
       // With no symbol under the pointer (or clicked) the key is left alone,
       // so the browser's F12 (developer tools) still works.
       goToDefinition: {
-        when: (event) => canHandleExplorerKey(event) && tokenTargets.current() !== null,
+        when: (event) => canHandleExplorerKey(event, { inGuide: true }) && tokenTargets.current() !== null,
         handle: () => { void goToDefinition(); },
       },
       goToReferences: {
-        when: (event) => canHandleExplorerKey(event) && tokenTargets.current() !== null,
+        when: (event) => canHandleExplorerKey(event, { inGuide: true }) && tokenTargets.current() !== null,
         handle: goToReferences,
       },
       navigateBack: {
@@ -6141,6 +6266,8 @@ const ReviewApp: React.FC = () => {
     <ThemeProvider defaultTheme="dark" manageFavicon>
       <TooltipProvider>
       <NoteActionsProvider value={noteActions}>
+      <TextLinksProvider value={textLinks}>
+      <GuideTextHooksContext.Provider value={guideTextHooks}>
       <ReviewStateProvider value={reviewStateValue}>
       <JobLogsProvider value={jobLogsValue}>
       {isSwitchingPRScope && <PRSwitchOverlay />}
@@ -7122,6 +7249,8 @@ const ReviewApp: React.FC = () => {
     {reviewToaster}
     </JobLogsProvider>
     </ReviewStateProvider>
+      </GuideTextHooksContext.Provider>
+      </TextLinksProvider>
       </NoteActionsProvider>
     </TooltipProvider>
     </ThemeProvider>

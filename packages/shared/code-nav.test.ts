@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,9 +14,13 @@ import {
   normalizeRgPath,
   resolveCodeNavHover,
   resetRgCache,
+  RG_RECHECK_MS,
   scanDocComment,
   validateCodeNavRequest,
   extractChangedFiles,
+  laterPRsOfStack,
+  rankDefinitions,
+  resetLaterPRRefCache,
   type CodeNavLocation,
   type CodeNavRuntime,
 } from "./code-nav";
@@ -1217,5 +1221,205 @@ describe("isCodeNavPathAllowed", () => {
     expect(isCodeNavPathAllowed("src/vendor")).toBe(true);
     expect(isCodeNavPathAllowed("./vendor/x.java")).toBe(false);
     expect(isCodeNavPathAllowed("vendor\\x.java")).toBe(false);
+  });
+});
+
+describe("a missing rg is looked for again", () => {
+  test("after RG_RECHECK_MS a missing rg is checked again; a found one is not", async () => {
+    resetRgCache();
+    let installed = false;
+    const versionChecks: number[] = [];
+    const runtime: CodeNavRuntime = {
+      async runCommand(_command, args) {
+        if (args[0] === "--version") {
+          versionChecks.push(Date.now());
+          return { stdout: installed ? "ripgrep 14" : "", stderr: installed ? "" : "not found", exitCode: installed ? 0 : 127 };
+        }
+        return { stdout: "", stderr: "", exitCode: 1 };
+      },
+    };
+    const request = { symbol: "charge", filePath: "src/a.ts", line: 1, charStart: 0, side: "new" as const };
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    try {
+      expect((await resolveCodeNav(runtime, request, "/repo", [])).backend).toBe("unavailable");
+      installed = true;
+      setSystemTime(new Date(now + RG_RECHECK_MS - 1));
+      expect((await resolveCodeNav(runtime, request, "/repo", [])).backend).toBe("unavailable");
+      expect(versionChecks).toHaveLength(1);
+      setSystemTime(new Date(now + RG_RECHECK_MS));
+      expect((await resolveCodeNav(runtime, request, "/repo", [])).backend).toBe("search");
+      setSystemTime(new Date(now + RG_RECHECK_MS * 10));
+      await resolveCodeNav(runtime, request, "/repo", []);
+      expect(versionChecks).toHaveLength(2);
+    } finally {
+      setSystemTime();
+      resetRgCache();
+    }
+  });
+});
+
+describe("imports and re-exports are references, never definitions", () => {
+  const ts = "typescript";
+  for (const line of [
+    "import { assertTenantScope, type TenantScope } from '@db/lib';",
+    "import type { TenantScope } from './scope';",
+    "import TenantScope from './scope';",
+    "export { TenantScope } from './scope';",
+    "export type { TenantScope } from './scope';",
+    "export * from './TenantScope';",
+    "export { TenantScope };",
+    "  type TenantScope,",
+    "  TenantScope,",
+    "  TenantScope as Scope,",
+    "} from './scope';",
+  ]) {
+    test(line.trim(), () => {
+      expect(classifyMatch(line, "TenantScope", ts)).toBe("reference");
+    });
+  }
+
+  test("a real type alias, interface and class still are", () => {
+    expect(classifyMatch("export type TenantScope = { id: string };", "TenantScope", ts)).toBe("definition");
+    expect(classifyMatch("export interface TenantScope {", "TenantScope", ts)).toBe("definition");
+    expect(classifyMatch("export class TenantScope {", "TenantScope", ts)).toBe("definition");
+  });
+});
+
+describe("generic definitions", () => {
+  const ts = "typescript";
+  const cases: [string, string][] = [
+    ["export const isPresent = <T>(v: T | none): v is NonNullable<T> => v != null;", "isPresent"],
+    ["const load = async <T>(key: string): Promise<T> => fetch(key);", "load"],
+    ["export function pick<T, K extends keyof T>(obj: T, key: K) {", "pick"],
+    ["export type Box<T> = { value: T };", "Box"],
+    ["type Pair<A, B extends string = string> = [A, B];", "Pair"],
+    ["export interface Repo<T> {", "Repo"],
+    ["export enum Status {", "Status"],
+    ["export const enum Mode {", "Mode"],
+    ["declare type Opaque<T> = T & { __brand: never };", "Opaque"],
+  ];
+  for (const [line, symbol] of cases) {
+    test(line, () => {
+      expect(classifyMatch(line, symbol, ts)).toBe("definition");
+    });
+  }
+
+  test("a much-used symbol keeps its definition past the parse cap", async () => {
+    resetRgCache();
+    const uses = Array.from({ length: 700 }, (_, i) => rgMatch(`./src/use${i}.ts`, 3, "  if (isPresent(x)) return x;", 6));
+    const definition = rgMatch("./shared/src/libraries/utils/src/lists.ts", 7, "export const isPresent = <T>(v: T | none): v is NonNullable<T> => v != null;", 13);
+    const runtime = stubRuntime([...uses, definition].join("\n"));
+    const result = await resolveCodeNav(runtime, { symbol: "isPresent", filePath: "src/a.ts", line: 1, charStart: 0, side: "new", language: "typescript" }, "/repo", []);
+    expect(result.definitions.map((d) => `${d.filePath}:${d.line}`)).toEqual(["shared/src/libraries/utils/src/lists.ts:7"]);
+    resetRgCache();
+  });
+});
+
+describe("ranking several definitions", () => {
+  const def = (filePath: string, line = 1): CodeNavLocation => ({ kind: "definition", confidence: "likely", filePath, line, column: 0, snippet: "x" });
+  const order = (defs: CodeNavLocation[], ctx: Parameters<typeof rankDefinitions>[1]) => rankDefinitions(defs, ctx).map((d) => `${d.filePath}${d.primary ? " *" : ""} ${d.confidence}`);
+
+  test("a changed file first, then the request's own tree, then non-test, then the shorter path", () => {
+    expect(order(
+      [def("other/pkg/deep/scope.ts"), def("app/server/scope.test.ts"), def("app/server/lib/scope.ts"), def("app/server/a.ts"), def("lib/changed/scope.ts")],
+      { sourceFilePath: "app/server/routes/x.ts", changedFiles: ["lib/changed/scope.ts"], isTestFile: false },
+    )).toEqual([
+      "lib/changed/scope.ts * likely",
+      "app/server/a.ts possible",
+      "app/server/lib/scope.ts possible",
+      "app/server/scope.test.ts possible",
+      "other/pkg/deep/scope.ts possible",
+    ]);
+  });
+
+  test("the only non-test definition is the jump when none is in a changed file", () => {
+    expect(order(
+      [def("src/state.test.ts"), def("src/state.ts"), def("e2e/state.spec.ts")],
+      { sourceFilePath: "src/x.ts", changedFiles: [], isTestFile: false },
+    )[0]).toBe("src/state.ts * likely");
+  });
+
+  test("two real definitions and no changed file: no jump, both possible", () => {
+    expect(order(
+      [def("a/state.ts"), def("b/state.ts")],
+      { sourceFilePath: "c/x.ts", changedFiles: [], isTestFile: false },
+    )).toEqual(["a/state.ts possible", "b/state.ts possible"]);
+  });
+
+  test("a lone definition is likely, with no marker needed", () => {
+    expect(order([def("a/state.ts")], { sourceFilePath: "c/x.ts", changedFiles: [], isTestFile: false })).toEqual(["a/state.ts likely"]);
+  });
+});
+
+describe("a symbol a later PR of the stack adds", () => {
+  const nodes = [
+    { branch: "main", isCurrent: false, isDefaultBranch: true },
+    { branch: "pr-1", number: 1202, url: "https://github.com/o/r/pull/1202", isCurrent: false, isDefaultBranch: false },
+    { branch: "pr-2", number: 1203, url: "https://github.com/o/r/pull/1203", isCurrent: true, isDefaultBranch: false },
+    { branch: "pr-3", number: 1204, url: "https://github.com/o/r/pull/1204", isCurrent: false, isDefaultBranch: false },
+    { branch: "pr-4", number: 1205, url: "https://github.com/o/r/pull/1205", isCurrent: false, isDefaultBranch: false, state: "closed" },
+  ];
+
+  test("the later PRs are the open ones above the current one, nearest first", () => {
+    expect(laterPRsOfStack(nodes)).toEqual([{ number: 1204, url: "https://github.com/o/r/pull/1204", branch: "pr-3" }]);
+    expect(laterPRsOfStack(null)).toEqual([]);
+  });
+
+  test("nothing at this head: the later PR's head is fetched once and searched with git grep", async () => {
+    resetRgCache();
+    resetLaterPRRefCache();
+    const calls: string[][] = [];
+    let fetched = false;
+    const runtime: CodeNavRuntime = {
+      async runCommand(command, args) {
+        calls.push([command, ...args]);
+        if (command === "rg") return args[0] === "--version" ? { stdout: "rg", stderr: "", exitCode: 0 } : { stdout: "", stderr: "", exitCode: 1 };
+        if (args[0] === "rev-parse") return { stdout: "", stderr: "", exitCode: fetched ? 0 : 1 };
+        if (args[0] === "fetch") { fetched = true; return { stdout: "", stderr: "", exitCode: 0 }; }
+        if (args[0] === "grep") {
+          return {
+            stdout: [
+              "refs/plannotator/stack/1204:src/awards/load.ts:12:14:export async function loadStandard(id: string) {",
+              "refs/plannotator/stack/1204:src/awards/index.ts:3:10:export { loadStandard } from './load';",
+              "refs/plannotator/stack/1204:node_modules/x/load.ts:1:1:export function loadStandard() {}",
+            ].join("\n"),
+            stderr: "",
+            exitCode: 0,
+          };
+        }
+        return { stdout: "", stderr: "", exitCode: 1 };
+      },
+    };
+    const request = { symbol: "loadStandard", filePath: "src/awards/view.ts", line: 1, charStart: 0, side: "new" as const, language: "typescript" };
+    const laterPRs = laterPRsOfStack(nodes);
+    const result = await resolveCodeNav(runtime, request, "/repo", [], { laterPRs });
+    expect(result.definitions).toEqual([]);
+    expect(result.laterPRDefinitions).toEqual([{
+      kind: "definition", confidence: "possible", filePath: "src/awards/load.ts", line: 12, column: 13,
+      snippet: "export async function loadStandard(id: string) {", inLaterPR: { number: 1204, url: "https://github.com/o/r/pull/1204" },
+    }]);
+    expect(calls.find((c) => c[1] === "fetch")).toEqual(["git", "fetch", "--depth=1", "--no-tags", "--quiet", "origin", "+refs/heads/pr-3:refs/plannotator/stack/1204"]);
+    // Asked again: the fetched head is reused, no second fetch.
+    await resolveCodeNav(runtime, request, "/repo", [], { laterPRs });
+    expect(calls.filter((c) => c[1] === "fetch")).toHaveLength(1);
+    resetRgCache();
+    resetLaterPRRefCache();
+  });
+
+  test("a symbol defined at this head never searches later PRs", async () => {
+    resetRgCache();
+    const calls: string[][] = [];
+    const runtime: CodeNavRuntime = {
+      async runCommand(command, args) {
+        calls.push([command, ...args]);
+        if (args[0] === "--version") return { stdout: "rg", stderr: "", exitCode: 0 };
+        return { stdout: rgMatch("./src/load.ts", 1, "export function loadStandard() {", 16), stderr: "", exitCode: 0 };
+      },
+    };
+    const result = await resolveCodeNav(runtime, { symbol: "loadStandard", filePath: "src/a.ts", line: 1, charStart: 0, side: "new", language: "typescript" }, "/repo", [], { laterPRs: laterPRsOfStack(nodes) });
+    expect(result.laterPRDefinitions).toBeUndefined();
+    expect(calls.some((c) => c[0] === "git")).toBe(false);
+    resetRgCache();
   });
 });

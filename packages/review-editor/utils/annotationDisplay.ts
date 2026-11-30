@@ -57,6 +57,7 @@ export function lineAnnotationMetadata(ann: CodeAnnotation): DiffAnnotationMetad
     ...(ann.type === 'note' && ann.kind ? { noteKind: ann.kind } : {}),
     ...(ann.type === 'note' && ann.noteCollapsed ? { noteCollapsed: true } : {}),
     ...(ann.fromNote ? { fromNote: ann.fromNote } : {}),
+    ...(ann.lineEnd > 0 ? { line: ann.lineEnd } : {}),
     ...(ann.forClaude ? { forClaude: ann.forClaude } : {}),
     copyText: ann.text ? commentCopyText(ann) : undefined,
   };

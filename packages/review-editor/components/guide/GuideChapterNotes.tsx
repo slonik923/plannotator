@@ -4,6 +4,8 @@ import { configStore, useConfigValue } from '@plannotator/ui/config';
 import { NoteKindBadge, NoteKindDot } from '@plannotator/ui/components/NoteKindBadge';
 import { isNoteAnnotation, KNOWN_NOTE_KINDS, noteGroup, type NoteGroup, type NoteStatus } from '@plannotator/ui/utils/noteAnnotations';
 import { NoteStatusChip } from '../NoteParts';
+import { TextLinkOriginProvider } from '../TextLinks';
+import { renderInlineMarkdown } from '@plannotator/guide-viewer/renderInlineMarkdown';
 
 export interface ChapterNoteGroup {
   /** The kind (`''` for a note with none). */
@@ -58,17 +60,26 @@ const SECTIONS: { group: NoteGroup; title: string; noun: string; setting: 'revie
 
 const NoteItem: React.FC<{ note: CodeAnnotation; hidden: boolean; onReveal: (id: string) => void; status?: NoteStatus }> = ({ note, hidden, onReveal, status }) => (
   <li className="flex min-w-0 items-center gap-1">
-    <button
-      type="button"
+    {/* A row, not a button: the note's words may hold links (a symbol, a file, a PR) of their own. */}
+    <div
+      role="button"
+      tabIndex={0}
       onClick={() => onReveal(note.id)}
-      className={`flex w-full min-w-0 items-baseline gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-muted/50 ${hidden ? 'opacity-60' : ''}`}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        onReveal(note.id);
+      }}
+      className={`flex w-full min-w-0 cursor-pointer items-baseline gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-muted/50 ${hidden ? 'opacity-60' : ''}`}
       data-guide-chapter-note={note.id}
       title={hidden ? 'Hidden in the diff: click to show it' : undefined}
     >
       <NoteKindDot kind={note.kind} className="self-center" />
       <span className="flex-shrink-0 font-mono text-[11px] text-muted-foreground">{noteLocation(note)}</span>
-      <span className="min-w-0 truncate text-foreground/80">{firstLine(note.text)}</span>
-    </button>
+      <TextLinkOriginProvider value={{ filePath: note.filePath, ...(note.lineStart > 0 ? { line: note.lineStart } : {}) }}>
+        <span className="min-w-0 truncate text-foreground/80">{renderInlineMarkdown(firstLine(note.text))}</span>
+      </TextLinkOriginProvider>
+    </div>
     {status && <NoteStatusChip status={status} onReveal={onReveal} />}
   </li>
 );

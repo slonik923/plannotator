@@ -255,6 +255,7 @@ import {
 	resolveCodeNavHover,
 	validateCodeNavRequest,
 	extractChangedFiles,
+	laterPRsOfStack,
 } from "../generated/code-nav.ts";
 import { readRepoFile, repoFileErrorBody, REPO_FILE_ERROR_STATUS } from "../generated/repo-file.ts";
 import { piCodeNavRuntime } from "./code-nav-runtime.ts";
@@ -3846,7 +3847,9 @@ export async function startReviewServer(options: {
 				}
 				const navCwd = resolveAgentCwd();
 				const changedFiles = extractChangedFiles(currentPatch);
-				const result = await resolveCodeNav(piCodeNavRuntime, body, navCwd, changedFiles);
+				// A stacked PR: a symbol a later PR adds is looked for at that PR's head.
+				const laterPRs = prMeta ? laterPRsOfStack(prStackTree?.nodes) : [];
+				const result = await resolveCodeNav(piCodeNavRuntime, body, navCwd, changedFiles, laterPRs.length > 0 ? { laterPRs } : undefined);
 				json(res, result);
 			} catch (err) {
 				json(res, { error: err instanceof Error ? err.message : "Code navigation failed" }, 500);

@@ -100,6 +100,8 @@ export const ReviewGuideHost: React.FC<{
       activeSearchMatchId: state.activeSearchMatchId,
       activeSearchMatch: state.allFilesActiveSearchMatch,
       onCodeNavRequest: state.onCodeNavRequest,
+      // F12 / ⇧F12 in a guided review: its diffs report the token under the pointer, as All changes does.
+      onTokenTarget: state.onTokenTarget,
       aiAvailable: state.aiAvailable,
       onAskAIForFile: state.onAskAIForFile,
       isAILoading: state.isAILoading,
@@ -127,11 +129,13 @@ export const ReviewGuideHost: React.FC<{
       renderChapterDiagram,
       // A chapter diagram's fold outlives the review server's random port (cookies, or a host's own backend).
       diagramFoldStore: storage,
+      // For a content-fit box's first estimate (GuideView `fitFileHeights`): Split pairs rows.
+      diffStyle: state.diffStyle === 'split' ? 'split' : 'unified',
       ...(globalComments ? { globalComments } : {}),
       ...(collapseAll ? { collapseAll } : {}),
       ...(chapterFiles ? { renderSectionFooter } : {}),
     }),
-    [state.files, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter],
   );
 
   return <GuideHostProvider value={value}>{children}</GuideHostProvider>;

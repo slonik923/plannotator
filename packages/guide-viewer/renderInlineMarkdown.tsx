@@ -16,10 +16,37 @@ export type GuideLinkRenderer = (href: string, label: React.ReactNode, key: numb
 export type GuideCodeSpanRenderer = (text: string, code: React.ReactNode) => React.ReactNode;
 export const GuideCodeSpanContext = React.createContext<GuideCodeSpanRenderer | null>(null);
 
+/**
+ * A host's links in guide text (the review app: symbols, review files and PR refs, through its code navigation):
+ * `code` is asked about every inline code span, `text` about plain words that may hold a ref (`#1234`,
+ * `path/file.ts:42`). Answering null (or absent) draws them as without a host. With no provider, nothing changes.
+ */
+export interface GuideTextHooks {
+  /** `origin`: the file the text is about (a chapter's first file, `GuideTextOriginContext`), when known. */
+  code?: (text: string, code: React.ReactNode, origin?: string) => React.ReactNode | null;
+  text?: (text: string) => React.ReactNode | null;
+}
+export const GuideTextHooksContext = React.createContext<GuideTextHooks | null>(null);
+
+/** The file the surrounding guide text is about: a chapter's first file (GuideSectionCard). */
+export const GuideTextOriginContext = React.createContext<string | null>(null);
+
 function GuideCodeSpan({ text, children }: { text: string; children: React.ReactNode }) {
+  const hooks = React.useContext(GuideTextHooksContext);
+  const origin = React.useContext(GuideTextOriginContext);
   const wrap = React.useContext(GuideCodeSpanContext);
+  const hooked = hooks?.code?.(text, children, origin ?? undefined);
+  if (hooked != null) return <>{hooked}</>;
   return <>{wrap && isCodeFilePath(text) ? wrap(text, children) : children}</>;
 }
+
+function GuideText({ text }: { text: string }) {
+  const hooks = React.useContext(GuideTextHooksContext);
+  return <>{hooks?.text?.(text) ?? text}</>;
+}
+
+/** Plain words that may hold a ref a host links (cheap: most prose has none, and stays a plain string). */
+const MAY_HOLD_REF = /#\d|\/[\w-]+\.|\.[A-Za-z0-9]{1,8}:\d/;
 
 // An http(s) link's or image's destination, with the optional title markdown
 // allows after it. The URL reads one level of balanced parentheses, as
@@ -86,7 +113,7 @@ function renderInline(text: string, startKey: number, opts?: InlineMarkdownOptio
     if (match.index > lastIndex) {
       let before = text.slice(lastIndex, match.index);
       if (isImage && before.endsWith('!')) before = before.slice(0, -1);
-      if (before) nodes.push(before);
+      if (before) nodes.push(!inLink && MAY_HOLD_REF.test(before) ? <GuideText key={`t${key++}`} text={before} /> : before);
     }
 
     const token = match[0];
@@ -142,7 +169,8 @@ function renderInline(text: string, startKey: number, opts?: InlineMarkdownOptio
 
   // Remaining text
   if (lastIndex < text.length) {
-    nodes.push(text.slice(lastIndex));
+    const rest = text.slice(lastIndex);
+    nodes.push(!inLink && MAY_HOLD_REF.test(rest) ? <GuideText key={`t${key++}`} text={rest} /> : rest);
   }
 
   return nodes;

@@ -492,6 +492,9 @@ function ActiveGuide({
           onFocusFile={setFocusedFile}
           onRegenerate={guideLaunch.canLaunch && !regenerating ? handleRegenerate : undefined}
           headerActions={<GuideExportButton jobId={jobId} />}
+          // Each file as tall as its diff, scrolling with the guide (AllFilesCodeView `scrollsWithPage`), as the
+          // Inbox's reader does: no box of its own to scroll inside.
+          fitFileHeights
         />
       </ReviewGuideHost>
       {globalAnchor && onAddGlobalComment && (
