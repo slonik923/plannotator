@@ -4,6 +4,10 @@ import { sanitizeBlockHtml } from '@plannotator/ui/utils/sanitizeHtml';
 import { paintAuthorColors } from '@plannotator/ui/utils/authorColorContrast';
 import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { CommentMeta } from './CommentMeta';
+import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
+import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
+import { useNoteActions } from './noteActions';
+import { CommentFromNoteMeta, HiddenNoteMarker, NoteCardActions } from './NoteParts';
 import { CommentActions } from './CommentActions';
 import { FileNameChip } from './FileNameChip';
 import { commentCopyText } from '../utils/annotationDisplay';
@@ -57,7 +61,11 @@ export const FileCommentCard: React.FC<{
   // lets a reviewer collapse a long note back to one line to reach the hunks.
   const [collapsed, setCollapsed] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
+  const noteActions = useNoteActions();
   const [draft, setDraft] = useState(comment.text ?? '');
+  // On a note, the edit box makes a comment from it instead (Comment): the
+  // note's text to keep or rewrite, plus a note for Claude.
+  const [forClaudeDraft, setForClaudeDraft] = useState('');
   const enterSavesComment = useConfigValue('enterSavesComment');
 
   // Tell the owner to re-measure when our height changes — in the all-files view
@@ -70,7 +78,7 @@ export const FileCommentCard: React.FC<{
     if (mounted.current) onHeightChange?.();
     else mounted.current = true;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [collapsed, isEditing]);
+  }, [collapsed, isEditing, comment.noteCollapsed]);
 
   const html = useMemo(
     () => (comment.text ? sanitizeBlockHtml(comment.text) : ''),
@@ -80,7 +88,19 @@ export const FileCommentCard: React.FC<{
   const bodyShown = !!comment.text && !collapsed && !isEditing;
   useLayoutEffect(() => (bodyShown && bodyRef.current ? paintAuthorColors(bodyRef.current) : undefined), [html, bodyShown]);
 
+  const isNote = comment.type === 'note';
+  const waiting = isAwaitingWording(comment);
+
+  // A note the reviewer hid one by one: a compact marker in its place.
+  if (isNote && comment.noteCollapsed && noteActions) {
+    return <HiddenNoteMarker id={comment.id} kind={comment.kind} text={comment.text} onShow={noteActions.showNote} />;
+  }
+
   const saveEdit = () => {
+    if (isNote) {
+      if (noteActions?.commentFromNote(comment.id, { text: draft, forClaude: forClaudeDraft })) setIsEditing(false);
+      return;
+    }
     const trimmed = draft.trim();
     if (trimmed && trimmed !== comment.text) onEdit(comment.id, trimmed);
     setIsEditing(false);
@@ -88,10 +108,13 @@ export const FileCommentCard: React.FC<{
 
   return (
     <div
-      className={`review-comment group${isSelected ? ' is-selected' : ''}`}
+      className={`review-comment group${isNote ? ' is-note' : ''}${isSelected ? ' is-selected' : ''}`}
       data-annotation-id={comment.id}
+      data-annotation-type={isNote ? 'note' : undefined}
       onClick={() => onSelect(comment.id)}
     >
+      <div className="flex items-start gap-1">
+      <div className="min-w-0 flex-1">
       <CommentMeta
         leading={
           <>
@@ -107,15 +130,27 @@ export const FileCommentCard: React.FC<{
               </svg>
             </button>
             <FileNameChip path={comment.filePath} />
+            {isNote && <NoteKindBadge kind={comment.kind} className="flex-none" />}
           </>
         }
         conventionalLabel={comment.conventionalLabel}
         decorations={comment.decorations}
-        reviewProfileLabel={comment.reviewProfileLabel}
-        source={comment.source}
-        author={comment.author}
+        reviewProfileLabel={isNote ? undefined : comment.reviewProfileLabel}
+        // A note's kind badge says enough: its source and author stay in the data, unshown.
+        source={isNote ? undefined : comment.source}
+        author={isNote ? undefined : comment.author}
         createdAt={comment.createdAt}
       />
+      </div>
+      {isNote && noteActions && !isEditing && (
+        <NoteCardActions
+          status={noteActions.statuses.get(comment.id)}
+          onRevealComment={noteActions.revealAnnotation}
+          onHide={() => noteActions.hideNote(comment.id)}
+        />
+      )}
+      </div>
+      <CommentFromNoteMeta fromNote={comment.fromNote} forClaude={comment.forClaude} waiting={waiting} />
 
       {/* Made in the rendered Markdown preview: the text it is about. */}
       {comment.markdownPreview && !collapsed && (
@@ -141,13 +176,27 @@ export const FileCommentCard: React.FC<{
             }}
             className="w-full min-h-[80px] resize-y rounded border border-border bg-background p-2 text-xs leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/40"
             placeholder="File comment (markdown supported)…"
+            aria-label={isNote ? 'Comment' : undefined}
           />
+          {isNote && (
+            <textarea
+              value={forClaudeDraft}
+              onChange={(e) => setForClaudeDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.preventDefault(); setIsEditing(false); }
+                else if (isCommentSubmitKey(e, enterSavesComment)) { e.preventDefault(); saveEdit(); }
+              }}
+              aria-label="Note for Claude"
+              className="mt-1 w-full min-h-[48px] resize-y rounded border border-border bg-background p-2 text-xs leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/40"
+              placeholder="Note for Claude: how to phrase it, what to check… (optional)"
+            />
+          )}
           <div className="mt-1 flex items-center justify-end gap-2">
             <button className="text-xs px-2 py-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted" onClick={() => setIsEditing(false)}>
               Cancel
             </button>
             <button className="text-xs px-2 py-1 rounded bg-primary/15 text-primary hover:bg-primary/25" onClick={saveEdit}>
-              Save
+              {isNote ? 'Save comment' : 'Save'}
             </button>
           </div>
         </div>
@@ -171,7 +220,13 @@ export const FileCommentCard: React.FC<{
           ))}
         </div>
       )}
-      {!isEditing && (
+      {!isEditing && isNote && noteActions && (
+        <CommentActions
+          onComment={() => { setDraft(comment.text ?? ''); setForClaudeDraft(''); setIsEditing(true); setCollapsed(false); }}
+          selected={isSelected}
+        />
+      )}
+      {!isEditing && !isNote && (
         <CommentActions
           onEdit={() => { setDraft(comment.text ?? ''); setIsEditing(true); setCollapsed(false); }}
           onExplain={isAgentGeneratedFinding(comment, agentFindingSources) && onExplain

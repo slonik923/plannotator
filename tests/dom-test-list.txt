@@ -1306,3 +1306,6 @@ packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/review-editor/components/Reactions.test.tsx
 packages/review-editor/components/ReviewSubmissionDialog.pending.test.tsx
+packages/review-editor/components/InlineAnnotation.notes.test.tsx
+packages/review-editor/components/guide/GuideChapterNotes.test.tsx
+packages/review-editor/components/noteGutterMarks.test.ts

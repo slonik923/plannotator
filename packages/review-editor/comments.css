@@ -41,6 +41,18 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 6px 16px rgb(0 0 0 / 0.07);
 }
 
+/* An agent-written note (`type: 'note'`): a reading aid, not a review
+   comment. Muted — dashed border, no lift, quieter body — so it reads as
+   context beside the reviewer's own comments. */
+.review-comment.is-note {
+  background: var(--muted);
+  border-style: dashed;
+  box-shadow: none;
+}
+.review-comment.is-note > .review-comment-body {
+  color: var(--muted-foreground);
+}
+
 /* Selected state — shared by inline annotations and file-comment cards. A
    primary-colored border + 1px ring mirrors the sidebar's selected row so the
    clicked card and its highlighted diff lines read as one selection. */

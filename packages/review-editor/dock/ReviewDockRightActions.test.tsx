@@ -81,8 +81,23 @@ describe('ReviewDockRightActions', () => {
     await act(async () => gear.click());
     const popup = document.querySelector('[data-diff-display-popup]')!;
     const rows = Array.from(popup.querySelectorAll('[role="switch"]')).map((row) => row.textContent);
-    expect(rows).toEqual(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Whole file', 'Hide whitespace', 'Show moved & renamed code']);
+    expect(rows).toEqual(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Notes', 'Used by', 'Whole file', 'Hide whitespace', 'Show moved & renamed code']);
     expect(popup.textContent).not.toContain('Unified');
+
+    // The Notes and Used by rows show or hide their own group of the agent's notes.
+    const showNotes = configStore.get('reviewShowNotes');
+    const showUsedBy = configStore.get('reviewShowUsedBy');
+    try {
+      const row = (label: string) => Array.from(popup.querySelectorAll<HTMLButtonElement>('[role="switch"]')).find((r) => r.textContent === label)!;
+      await act(async () => row('Notes').click());
+      expect(configStore.get('reviewShowNotes')).toBe(!showNotes);
+      expect(configStore.get('reviewShowUsedBy')).toBe(showUsedBy);
+      await act(async () => row('Used by').click());
+      expect(configStore.get('reviewShowUsedBy')).toBe(!showUsedBy);
+    } finally {
+      configStore.set('reviewShowNotes', showNotes);
+      configStore.set('reviewShowUsedBy', showUsedBy);
+    }
   });
 
   test.skipIf(!hasDom)('the top bar has no jump history buttons, and its buttons are the same with or without history', async () => {

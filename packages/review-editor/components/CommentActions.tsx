@@ -3,6 +3,8 @@ import { SparklesIcon } from '@plannotator/ui/components/SparklesIcon';
 import { CopyButton } from './CopyButton';
 
 interface CommentActionsProps {
+  /** When provided, shows Comment first (an agent's note: make a comment of it). */
+  onComment?: () => void;
   /** When provided, shows the edit button (left-most). */
   onEdit?: () => void;
   /** When provided, asks AI for a learning-oriented explanation. */
@@ -32,8 +34,8 @@ const ACTION_BTN = 'p-1 rounded text-muted-foreground transition-colors';
  * that reports `(hover: none)` (phones, tablets, and some desktop Chrome
  * builds with a mouse).
  */
-export const CommentActions: React.FC<CommentActionsProps> = ({ onEdit, onExplain, explainDisabled = false, copyText, onDelete, selected = false }) => {
-  if (!onEdit && !onExplain && !copyText && !onDelete) return null;
+export const CommentActions: React.FC<CommentActionsProps> = ({ onComment, onEdit, onExplain, explainDisabled = false, copyText, onDelete, selected = false }) => {
+  if (!onComment && !onEdit && !onExplain && !copyText && !onDelete) return null;
   return (
   <div
     className={`flex items-center justify-end gap-1 mt-1.5 transition-opacity ${
@@ -43,6 +45,20 @@ export const CommentActions: React.FC<CommentActionsProps> = ({ onEdit, onExplai
     }`}
     onClick={(e) => e.stopPropagation()}
   >
+    {onComment && (
+      <button
+        type="button"
+        data-note-comment=""
+        onClick={(e) => { e.stopPropagation(); onComment(); }}
+        className={`${ACTION_BTN} hover:bg-muted hover:text-foreground flex items-center gap-1 text-[11px] leading-none`}
+        title="Comment"
+      >
+        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h8M8 14h5m-9 6l2.5-3H19a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v11.5" />
+        </svg>
+        Comment
+      </button>
+    )}
     {onEdit && (
       <button
         type="button"

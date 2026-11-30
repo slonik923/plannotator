@@ -14,6 +14,7 @@ import { useCompactTouchLayout } from '@plannotator/ui/hooks/useIsMobile';
 import { canPostInline } from '@plannotator/ui/utils/codeAnnotationAnchor';
 import { hasSuggestion, suggestsRemoval } from '@plannotator/ui/utils/suggestionRemoval';
 import { isContextAnnotation } from '@plannotator/core/external-annotation';
+import { isAwaitingWording, isNoteAnnotation, noteKindLabel } from '@plannotator/ui/utils/noteAnnotations';
 import {
   Dialog,
   DialogContent,
@@ -67,6 +68,10 @@ export interface OrphanedFindings {
 export interface ReviewSubmission {
   targets: SubmissionTarget[];
   orphans: OrphanedFindings[];
+  /** Comments made from a note that still wait for the agent's wording
+   *  (empty body or a "Note for Claude"): never posted as they are. Present
+   *  only when there are some. */
+  waitingForWording?: CodeAnnotation[];
 }
 
 /** Request body accepted by the review server's platform submission endpoint. */
@@ -364,11 +369,20 @@ export function buildReviewSubmission(
   const targets: SubmissionTarget[] = [];
   const orphanAnnotations: { reason: 'full-stack' | 'unmapped'; ann: CodeAnnotation }[] = [];
 
-  // Separate postable (layer) from orphaned (full-stack). An outside tool's
-  // context notes are never posted under the reviewer's name (#2588).
+  // Separate postable (layer) from orphaned (full-stack). Notes, and an outside
+  // tool's context notes (#2588), are reading aids for the reviewer, never
+  // review comments: they are not posted, not orphaned, and not counted.
   const layerAnnotations: CodeAnnotation[] = [];
+  // A comment from a note that still waits for the agent's wording is held
+  // back: posting it as it is would post an empty or unfinished comment.
+  const waitingForWording: CodeAnnotation[] = [];
   for (const ann of allAnnotations) {
     if (isContextAnnotation(ann)) continue;
+    if (isNoteAnnotation(ann)) continue;
+    if (isAwaitingWording(ann)) {
+      waitingForWording.push(ann);
+      continue;
+    }
     if (ann.diffScope === 'full-stack') {
       orphanAnnotations.push({ reason: 'full-stack', ann });
     } else {
@@ -489,7 +503,7 @@ export function buildReviewSubmission(
     });
   }
 
-  return { targets, orphans };
+  return { targets, orphans, ...(waitingForWording.length > 0 ? { waitingForWording } : {}) };
 }
 
 // ---------------------------------------------------------------------------
@@ -834,6 +848,29 @@ export function ReviewSubmissionDialog({
             </div>
           );
         })()}
+
+        {/* Comments from notes still waiting for the agent's wording: held back */}
+        {submission.waitingForWording && submission.waitingForWording.length > 0 && (
+          <div data-waiting-for-wording="" className="mb-3 p-3 rounded-md bg-muted/50 border border-border">
+            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-1">
+              Waiting for Claude's wording ({submission.waitingForWording.length})
+            </div>
+            <div className="text-xs text-muted-foreground mb-2">
+              These comments are not posted. Send feedback to the agent: it words each one and the final comment replaces the draft here, ready to post.
+            </div>
+            <ul className="flex flex-col gap-1">
+              {submission.waitingForWording.map((ann) => (
+                <li key={ann.id} className="text-xs text-foreground/80 truncate">
+                  <span className="font-mono text-muted-foreground">
+                    {(ann.scope ?? 'line') === 'general' ? 'Global' : (ann.scope ?? 'line') === 'line' ? `${ann.filePath}:${ann.lineStart}` : ann.filePath}
+                  </span>
+                  {' · From '}{noteKindLabel(ann.fromNote?.kind)}
+                  {ann.forClaude ? ` · For Claude: ${ann.forClaude}` : ''}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Open PR checkbox */}
         <label data-pn-touch-target className="flex items-center gap-2 text-sm text-muted-foreground mb-4 cursor-pointer select-none">

@@ -5,6 +5,8 @@ import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
 import { storage } from '@plannotator/ui/utils/storage';
 import { chapterDiagramRenderer, overviewDiagramRenderer } from './overviewDiagram';
+import { GuideChapterNotes } from './GuideChapterNotes';
+import { useNoteActions } from '../noteActions';
 
 /**
  * The review app's guide host: adapts ReviewState into the narrow contract the
@@ -46,13 +48,32 @@ export const ReviewGuideHost: React.FC<{
   collapseAll?: GuideHostValue['collapseAll'];
   /** Kept, hidden, while a file outside the review is shown (Go to Definition): the guide holds still until it is back. */
   away?: boolean;
-}> = ({ children, globalComments, renderProse, collapseAll, away = false }) => {
+  /** Each chapter's files, in guide order: its foot lists the agent's notes on them. */
+  chapterFiles?: readonly (readonly string[])[];
+}> = ({ children, globalComments, renderProse, collapseAll, away = false, chapterFiles }) => {
   const state = useReviewState();
 
   // A search hit chosen while away is not revealed on return (holdGuideSearch).
   const searchHold = useRef<GuideSearchHold<typeof state.allFilesActiveSearchMatch>>({ shown: state.allFilesActiveSearchMatch, held: null });
   searchHold.current = holdGuideSearch(searchHold.current, state.allFilesActiveSearchMatch, away);
   const guideMatch = searchHold.current.shown;
+  // A chapter's notes at its foot: every note on the diff (NoteActions.notes,
+  // whatever the group switches say, so a hidden group still offers "Show"),
+  // falling back to the diff's list when App provides no note actions. The
+  // "Everything else" card (index past the chapters) lists none.
+  const noteActions = useNoteActions();
+  const notesAnnotations = noteActions?.notes ?? state.allAnnotations;
+  const hiddenNoteIds = noteActions?.hiddenNoteIds;
+  const noteStatuses = noteActions?.statuses;
+  const onNavigateToAnnotation = state.onNavigateToAnnotation;
+  const renderSectionFooter = useCallback(
+    (index: number) => {
+      const files = chapterFiles?.[index];
+      if (!files) return null;
+      return <GuideChapterNotes annotations={notesAnnotations} chapterFiles={files} onReveal={onNavigateToAnnotation} hiddenNoteIds={hiddenNoteIds} statuses={noteStatuses} />;
+    },
+    [chapterFiles, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses],
+  );
 
   const getDiffRendererProps = useCallback(
     ({ focused }: GuideDiffRendererContext): InAppRendererProps => ({
@@ -130,8 +151,9 @@ export const ReviewGuideHost: React.FC<{
       ...(globalComments ? { globalComments } : {}),
       ...(renderProse ? { renderProse } : {}),
       ...(collapseAll ? { collapseAll } : {}),
+      ...(chapterFiles ? { renderSectionFooter } : {}),
     }),
-    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, guideMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, renderProse, collapseAll],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, guideMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, renderProse, collapseAll, chapterFiles, renderSectionFooter],
   );
 
   // While away, the guide is drawn with what it had when it was left: a search, a new setting or a reveal meant for
