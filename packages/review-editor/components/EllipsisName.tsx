@@ -16,7 +16,8 @@ export const EllipsisName: React.FC<{ text: string; className?: string; title?: 
   title,
 }) => {
   const ref = useRef<HTMLSpanElement>(null);
-  const fitted = useFittedText(ref, text, 'start');
+  const whole = useRef<HTMLSpanElement>(null);
+  const fitted = useFittedText(ref, text, 'start', undefined, whole);
 
   return (
     <span
@@ -25,7 +26,8 @@ export const EllipsisName: React.FC<{ text: string; className?: string; title?: 
       data-ellipsis-name={text}
       className={`relative block min-w-0 shrink overflow-hidden whitespace-nowrap [font-variant-ligatures:no-contextual] [font-variant-numeric:normal] ${className ?? ''}`}
     >
-      <span aria-hidden="true" className="invisible pr-0.5 before:content-[attr(data-full)]" data-full={text} />
+      {/* inline-block: a resize observer reads an inline box as 0 wide; this one is the name's own width. */}
+      <span ref={whole} aria-hidden="true" className="invisible inline-block align-top pr-0.5 before:content-[attr(data-full)]" data-full={text} />
       <span className="absolute inset-y-0 left-0 whitespace-nowrap" data-ellipsis-shown="">{fitted}</span>
     </span>
   );
