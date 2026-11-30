@@ -6,6 +6,22 @@
   English | <a href="README.zh-CN.md">简体中文</a> | <a href="README.vi.md">Tiếng Việt</a>
 </p>
 
+> **This is a fork** ([slonik923/plannotator](https://github.com/slonik923/plannotator)) of
+> [backnotprop/plannotator](https://github.com/backnotprop/plannotator) with PR review features for the pr-guide
+> skills. Run the `fork/main` branch. Set up on a new computer:
+>
+> ```bash
+> git clone git@github.com:slonik923/plannotator.git && cd plannotator
+> git remote add upstream git@github.com:backnotprop/plannotator.git
+> git checkout fork/main
+> scripts/fork/pull.sh   # topic branches, local git settings, install, build
+> ```
+>
+> Then `scripts/fork/sync.sh` takes upstream's new work, `scripts/fork/push.sh` publishes to the fork and
+> `scripts/fork/pull.sh` takes what another computer pushed. [FORK.md](FORK.md) has the branch model and the rest.
+
+
+
 
 <p align="center">
   <strong>Everything you need to annotate and stay in the loop with your agents</strong><br/>

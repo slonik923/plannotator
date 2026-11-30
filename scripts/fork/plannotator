@@ -1,0 +1,13 @@
+#!/bin/bash
+# `plannotator` for this machine: runs the fork from this checkout instead of the installed upstream binary, so the
+# Claude Code plugin (its hooks and tool call `plannotator` from PATH) and every agent get the fork's features.
+# install-launcher.sh links it ahead of ~/.local/bin on PATH. PLANNOTATOR_UPSTREAM=1 runs the upstream binary instead.
+# It runs whatever this checkout holds and last built (sync.sh / pull.sh build it), so keep it on fork/main.
+set -euo pipefail
+src="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
+upstream="${PLANNOTATOR_UPSTREAM_BIN:-$HOME/.local/bin/plannotator}"
+if [ "${PLANNOTATOR_UPSTREAM:-}" = "1" ] || [ ! -f "$src/apps/hook/dist/review.html" ]; then
+  [ "${PLANNOTATOR_UPSTREAM:-}" = "1" ] || echo "plannotator: the fork at $src is not built (scripts/fork/sync.sh --no-rebase); using upstream" >&2
+  exec "$upstream" "$@"
+fi
+exec bun "$src/apps/hook/server/index.ts" "$@"
