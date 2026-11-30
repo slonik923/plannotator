@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { SearchableSelect } from '@plannotator/ui/components/SearchableSelect';
 import { PullRequestIcon } from '@plannotator/ui/components/PullRequestIcon';
 import { getItem, setItem } from '@plannotator/ui/utils/storage';
@@ -28,6 +28,22 @@ interface PRSelectorProps {
 }
 
 const HIDE_MERGED_PR_KEY = 'plannotator-pr-list-hide-merged';
+/** How long typing pauses before the switcher asks the platform's search. */
+const PR_SEARCH_DELAY_MS = 350;
+
+const reasonLabels: Record<NonNullable<PRItem['reason']>, string> = {
+  'review-requested': 'Review requested',
+  authored: 'Yours',
+};
+
+function matchesText(item: PRItem, query: string): boolean {
+  const lower = query.trim().toLowerCase().replace(/^#(?=\d)/, '');
+  return (
+    item.title.toLowerCase().includes(lower) ||
+    String(item.number).includes(lower) ||
+    item.author.toLowerCase().includes(lower)
+  );
+}
 
 export function PRSelector({ mrNumberLabel, numberPrefix, prTitle, currentNumber, onSelect, disabled }: PRSelectorProps) {
   const [prs, setPrs] = useState<PRItem[]>([]);
@@ -35,11 +51,52 @@ export function PRSelector({ mrNumberLabel, numberPrefix, prTitle, currentNumber
   const [fetched, setFetched] = useState(false);
   const [hideMerged, setHideMerged] = useState(() => getItem(HIDE_MERGED_PR_KEY) === 'true');
 
+  // The platform's answer to the typed text: the loaded list only holds the PRs that concern the person and the
+  // newest ones, so anything older is found by searching. Local matches show at once; these join them.
+  const [searched, setSearched] = useState<{ query: string; prs: PRItem[] } | null>(null);
+  const [searching, setSearching] = useState(false);
+  const latestQueryRef = useRef('');
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (searchTimerRef.current) clearTimeout(searchTimerRef.current); }, []);
+
+  const handleSearchChange = useCallback((text: string) => {
+    const query = text.trim();
+    latestQueryRef.current = query;
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    if (!query) {
+      setSearched(null);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    searchTimerRef.current = setTimeout(() => {
+      fetch(`/api/pr-list?q=${encodeURIComponent(query)}`)
+        .then(res => (res.ok ? res.json() : { prs: [] }))
+        .then((data: { prs?: PRItem[] }) => {
+          if (latestQueryRef.current === query) setSearched({ query, prs: data.prs ?? [] });
+        })
+        .catch(() => {
+          if (latestQueryRef.current === query) setSearched({ query, prs: [] });
+        })
+        .finally(() => {
+          if (latestQueryRef.current === query) setSearching(false);
+        });
+    }, PR_SEARCH_DELAY_MS);
+  }, []);
+
   const selectedId = String(currentNumber);
 
+  const searchedIds = useMemo(() => new Set(searched?.prs.map(pr => pr.id) ?? []), [searched]);
+  const listed = useMemo(() => {
+    if (!searched) return prs;
+    const local = prs.filter(pr => matchesText(pr, searched.query));
+    const localIds = new Set(local.map(pr => pr.id));
+    return [...local, ...searched.prs.filter(pr => !localIds.has(pr.id))];
+  }, [prs, searched]);
+
   const visiblePrs = useMemo(
-    () => hideMerged ? prs.filter(pr => pr.state === 'open') : prs,
-    [prs, hideMerged],
+    () => hideMerged ? listed.filter(pr => pr.state === 'open') : listed,
+    [listed, hideMerged],
   );
 
   const openCount = useMemo(() => prs.filter(pr => pr.state === 'open').length, [prs]);
@@ -51,7 +108,7 @@ export function PRSelector({ mrNumberLabel, numberPrefix, prTitle, currentNumber
     setItem(HIDE_MERGED_PR_KEY, String(next));
   }
 
-  useEffect(() => { setPrs([]); setFetched(false); }, [currentNumber]);
+  useEffect(() => { setPrs([]); setFetched(false); setSearched(null); }, [currentNumber]);
 
   const handleOpen = useCallback((open: boolean) => {
     if (open && !fetched) {
@@ -79,16 +136,10 @@ export function PRSelector({ mrNumberLabel, numberPrefix, prTitle, currentNumber
           onSelect(item.url);
         }
       }}
-      filterFn={(item, q) => {
-        const lower = q.toLowerCase();
-        return (
-          item.title.toLowerCase().includes(lower) ||
-          String(item.number).includes(lower) ||
-          item.author.toLowerCase().includes(lower)
-        );
-      }}
-      placeholder="Search pull requests..."
-      emptyMessage={loading ? 'Loading...' : 'No pull requests found'}
+      filterFn={(item, q) => searchedIds.has(item.id) || matchesText(item, q)}
+      onSearchChange={handleSearchChange}
+      placeholder="Search pull requests, or #number"
+      emptyMessage={loading ? 'Loading...' : searching ? 'Searching…' : 'No pull requests found'}
       align="start"
       width="w-[min(20rem,calc(100vw-1rem))]"
       onOpenChange={handleOpen}
@@ -138,8 +189,13 @@ export function PRSelector({ mrNumberLabel, numberPrefix, prTitle, currentNumber
             <span className={`font-mono ${isSelected ? 'text-foreground font-medium' : 'text-foreground/80'}`}>
               {numberPrefix}{item.number}
             </span>
-            <span className={`text-xs ${stateColors[item.state]}`}>
-              {stateLabels[item.state]}
+            <span className="flex items-center gap-1.5">
+              {item.reason && (
+                <span className="text-xs text-primary" data-pr-reason={item.reason}>{reasonLabels[item.reason]}</span>
+              )}
+              <span className={`text-xs ${stateColors[item.state]}`}>
+                {stateLabels[item.state]}
+              </span>
             </span>
           </div>
           <div className="flex items-center gap-1.5 text-muted-foreground/60">

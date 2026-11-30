@@ -14,6 +14,8 @@ interface SearchableSelectProps<T extends { id: string }> {
   align?: 'start' | 'center' | 'end';
   width?: string;
   onOpenChange?: (open: boolean) => void;
+  /** Called with the search text as it is typed, and with '' when the list closes (a caller that searches elsewhere). */
+  onSearchChange?: (query: string) => void;
 }
 
 export function SearchableSelect<T extends { id: string }>({
@@ -29,6 +31,7 @@ export function SearchableSelect<T extends { id: string }>({
   align = 'start',
   width = 'w-64',
   onOpenChange,
+  onSearchChange,
 }: SearchableSelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -47,10 +50,11 @@ export function SearchableSelect<T extends { id: string }>({
       if (!next) {
         setSearch('');
         setFocusedIndex(-1);
+        onSearchChange?.('');
       }
       onOpenChange?.(next);
     },
-    [onOpenChange],
+    [onOpenChange, onSearchChange],
   );
 
   const scrollToIndex = useCallback((i: number) => {
@@ -113,6 +117,7 @@ export function SearchableSelect<T extends { id: string }>({
             onChange={(e) => {
               setSearch(e.target.value);
               setFocusedIndex(-1);
+              onSearchChange?.(e.target.value);
             }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
