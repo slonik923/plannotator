@@ -146,6 +146,23 @@ describe('PR review drafts across a push', () => {
     });
   }
 
+  test('feedback that asks the agent to word comments (keepDraft) keeps the draft for the next session', async () => {
+    sandbox();
+    await withSession(PATCH_BEFORE_PUSH, prMetadata, async (url) => {
+      await saveDraft(url, 3);
+      const res = await fetch(`${url}/api/feedback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ feedback: 'word these', annotations: [], draftGeneration: 4, keepDraft: true }),
+      });
+      expect(res.status).toBe(200);
+    });
+    await withSession(PATCH_BEFORE_PUSH, prMetadata, async (url) => {
+      const body = await (await fetch(`${url}/api/draft`)).json();
+      expect(body.codeAnnotations[0].text).toBe('unsent');
+    });
+  });
+
   test('a stale tab on the pre-push patch cannot resurrect a draft deleted after the push', async () => {
     sandbox();
     await withSession(PATCH_BEFORE_PUSH, prMetadata, async (staleTab) => {

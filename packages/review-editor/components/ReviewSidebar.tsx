@@ -528,7 +528,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           author={isNote ? undefined : annotation.author}
           createdAt={annotation.createdAt}
         />
-        <CommentFromNoteMeta fromNote={annotation.fromNote} forClaude={annotation.forClaude} waiting={isAwaitingWording(annotation)} />
+        <CommentFromNoteMeta fromNote={annotation.fromNote} forClaude={annotation.forClaude} waiting={isAwaitingWording(annotation)} onAskClaude={isAwaitingWording(annotation) && noteActions?.askClaude ? () => noteActions.askClaude!(annotation.id) : undefined} />
         {quotedText(annotation) && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
             {quotedText(annotation)}
