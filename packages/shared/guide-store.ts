@@ -606,7 +606,15 @@ export function savedGuideWhere(
     ? canonicalPrUrl(envelope.prUrl) === canonicalPrUrl(current.prUrl)
     : !envelope.prUrl && !!current.branch && envelope.label === current.branch;
   if (!sameTarget) return "other";
-  return envelope.headSha && current.head && envelope.headSha === current.head ? "diff" : "target";
+  return envelope.headSha && current.head && sameSha(envelope.headSha, current.head) ? "diff" : "target";
+}
+
+/** One commit, either sha possibly abbreviated (`guide import --head` takes a short one), at least 7 characters. */
+export function sameSha(a: string, b: string): boolean {
+  const x = a.trim().toLowerCase();
+  const y = b.trim().toLowerCase();
+  if (Math.min(x.length, y.length) < 7) return x === y;
+  return x.length <= y.length ? y.startsWith(x) : x.startsWith(y);
 }
 
 /** Delete a saved guide. Returns true when a file was actually removed. */
@@ -742,7 +750,7 @@ export function createGuideStoreSession(options: GuideStoreSessionOptions): Guid
   };
 
   const isMoved = (stored: string | undefined, current: string | undefined): boolean =>
-    !!(stored && current && stored !== current);
+    !!(stored && current && !sameSha(stored, current));
 
   return {
     async captureLaunchContext() {

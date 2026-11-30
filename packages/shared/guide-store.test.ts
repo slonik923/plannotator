@@ -22,6 +22,7 @@ import {
   saveGuidePatch,
   updateGuideShare,
   savedGuideWhere,
+  sameSha,
   type SavedGuideEnvelope,
 } from "./guide-store";
 import type { GuideLaunchReview } from "@plannotator/core/guide-format";
@@ -577,6 +578,13 @@ describe("where a saved guide sits against the review on screen", () => {
     expect(savedGuideWhere({ prUrl: pr, label: "PR #12", headSha: "old" }, { prUrl: pr, head: "aaa" })).toBe("target");
     expect(savedGuideWhere({ prUrl: "https://github.com/acme/widgets/pull/9", label: "PR #9", headSha: "aaa" }, { prUrl: pr, head: "aaa" })).toBe("other");
     expect(savedGuideWhere({ label: "feature/x", headSha: "aaa" }, { prUrl: pr, head: "aaa" })).toBe("other");
+  });
+  test("a short head sha (guide import --head) is the same commit as the full one", () => {
+    const full = "4f1c2a9e0b7d3c5a6e8f9b1d2c3e4f5a6b7c8d9e";
+    expect(savedGuideWhere({ prUrl: pr, label: "PR #12", headSha: "4f1c2a9e" }, { prUrl: pr, head: full })).toBe("diff");
+    expect(savedGuideWhere({ prUrl: pr, label: "PR #12", headSha: "4f1c2a9f" }, { prUrl: pr, head: full })).toBe("target");
+    expect(sameSha("4F1C2A9", full)).toBe(true);
+    expect(sameSha("4f1c", full)).toBe(false);
   });
   test("a local review: the branch is the target, and a PR guide never counts as this branch", () => {
     expect(savedGuideWhere({ label: "feature/x", headSha: "aaa" }, { branch: "feature/x", head: "aaa" })).toBe("diff");
