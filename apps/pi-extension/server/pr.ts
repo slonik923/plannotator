@@ -17,6 +17,7 @@ import {
 	type PRRuntime,
 	type PRStackTree,
 	type PRListItem,
+	type PRListOptions,
 	parsePRUrl as parsePRUrlCore,
 	parseFileLevelComments as parseFileLevelCommentsCore,
 	parsePRReviewAction as parsePRReviewActionCore,
@@ -195,6 +196,7 @@ export function fetchPRStack(
 
 export function fetchPRList(
 	ref: PRRef,
+	options?: PRListOptions,
 ): Promise<PRListItem[]> {
-	return fetchPRListCore(prRuntime, ref);
+	return fetchPRListCore(prRuntime, ref, options);
 }

@@ -23,7 +23,7 @@ import { checkBbAuth, getBbUser, fetchBbPR, fetchBbPRContext, fetchBbFileContent
 import { checkFjAuth, getFjUser, fetchFjPR, fetchFjPRContext, fetchFjFileContent, fetchFjFileBytes, submitFjPRReview, fetchFjPRList, fetchFjTree } from "./pr-forgejo";
 import { ensureGhPRAccess, ghScopedRuntime } from "./pr-github-account";
 import type { PRMarkedCommentInput, PRMarkedResult, PRMarkedSectionInput } from "./pr-marked";
-import type { BitbucketPRRef, ForgejoPRRef, GithubPRRef, GitlabMRRef, Platform, PRAuthResult, PRFileBytesResult, PRRuntime, PRRef, PRMetadata, PRContext, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, PRStackTree, PRListItem, PRTreeResult } from "./pr-types";
+import type { BitbucketPRRef, ForgejoPRRef, GithubPRRef, GitlabMRRef, Platform, PRAuthResult, PRFileBytesResult, PRRuntime, PRRef, PRMetadata, PRContext, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, PRStackTree, PRListItem, PRListOptions, PRTreeResult } from "./pr-types";
 
 // Re-export the browser-safe surface so server callers can keep using
 // pr-provider as a single facade. Browser code imports from pr-types
@@ -63,7 +63,7 @@ export interface PRProvider<R extends PRRef = PRRef> {
   /** Stack discovery. Absent: the client falls back to a branch-inferred stack. */
   fetchStack?(runtime: PRRuntime, ref: R, metadata: PRMetadata): Promise<PRStackTree | null>;
   /** Recent PRs for the switcher. Absent: an empty list. */
-  fetchList?(runtime: PRRuntime, ref: R): Promise<PRListItem[]>;
+  fetchList?(runtime: PRRuntime, ref: R, options?: PRListOptions): Promise<PRListItem[]>;
   /** Every file of one commit (All files without a checkout). Absent: no listing. */
   fetchTree?(runtime: PRRuntime, ref: R, sha: string): Promise<PRTreeResult | null>;
   /**
@@ -288,9 +288,10 @@ export async function fetchPRStack(
 export async function fetchPRList(
   runtime: PRRuntime,
   ref: PRRef,
+  options?: PRListOptions,
 ): Promise<PRListItem[]> {
   const provider = getPRProvider(ref);
-  return provider.fetchList ? provider.fetchList(runtimeFor(runtime, ref), ref) : [];
+  return provider.fetchList ? provider.fetchList(runtimeFor(runtime, ref), ref, options) : [];
 }
 
 /** The platform can take a marked comment (and a description section): GitHub and GitLab, not Bitbucket today. */

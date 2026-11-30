@@ -491,8 +491,8 @@ export async function startReviewServer(options: {
 		? getPRDiffScopeOptions(prMeta, !!(options.worktreePool || options.agentCwd))
 		: [];
 
-	let prListCache: PRListItem[] | null = null;
-	let prListCacheTime = 0;
+	// The switcher's lists by query ("" = the default list), each kept 30 s.
+	let prListCache = new Map<string, { at: number; prs: PRListItem[] }>();
 	// Platform APIs withhold per-file patches on very large PRs. When the layer
 	// patch is incomplete, a local recompute (exact merge-base diff, no size
 	// limits) becomes available once a pool checkout exists — the layer
@@ -3328,7 +3328,7 @@ export async function startReviewServer(options: {
 				currentPRDiffScope = "layer";
 				layerPatchIncomplete = pr.patchIncomplete ?? false;
 				draftKey = contentHash(pr.rawPatch);
-				prListCache = null;
+				prListCache = new Map();
 				captureDiffFingerprint();
 
 				prStackInfo = getPRStackInfo(pr.metadata);
@@ -3405,13 +3405,15 @@ export async function startReviewServer(options: {
 				return json(res, { error: "Not in PR mode" }, 400);
 			}
 			try {
+				const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
 				const now = Date.now();
-				if (prListCache && now - prListCacheTime < 30_000) {
-					return json(res, { prs: prListCache });
+				const cached = prListCache.get(query);
+				if (cached && now - cached.at < 30_000) {
+					return json(res, { prs: cached.prs });
 				}
-				const prs = await fetchPRList(prRef);
-				prListCache = prs;
-				prListCacheTime = now;
+				const prs = await fetchPRList(prRef, query ? { query } : undefined);
+				if (prListCache.size > 50) prListCache.clear();
+				prListCache.set(query, { at: now, prs });
 				return json(res, { prs });
 			} catch {
 				return json(res, { error: "Failed to fetch PR list" }, 500);

@@ -4,7 +4,7 @@
  * All functions use the `gh` CLI via the PRRuntime abstraction.
  */
 
-import type { PRRuntime, PRMetadata, PRContext, PRRequestedReviewer, PRReviewThread, PRThreadComment, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, CommandResult, PRStackTree, PRStackNode, PRListItem, PRReaction } from "./pr-types";
+import type { PRRuntime, PRMetadata, PRContext, PRRequestedReviewer, PRReviewThread, PRThreadComment, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, CommandResult, PRStackTree, PRStackNode, PRListItem, PRListOptions, PRReaction } from "./pr-types";
 import { decodeBase64Bytes, encodeApiFilePath, isNotFoundCommandFailure, type PRFileBytesResult, type PRTreeResult } from "./pr-types";
 import { parsePaginatedArray } from "./cli-pagination";
 import { listGhAccounts } from "./pr-github-account";
@@ -1197,38 +1197,93 @@ export async function fetchGhPRStack(
 
 // --- PR List ---
 
-export async function fetchGhPRList(
-  runtime: PRRuntime,
-  ref: GhPRRef,
-): Promise<PRListItem[]> {
-  const result = await runtime.runCommand("gh", [
-    "pr", "list",
-    "--repo", repoFlag(ref),
-    "--json", "number,title,author,url,baseRefName,state",
-    "--limit", "30",
-    "--state", "all",
-  ]);
+const GH_PR_LIST_FIELDS = "number,title,author,url,baseRefName,state";
+const GH_PR_LIST_LIMIT = 30;
 
-  if (result.exitCode !== 0) return [];
+type GhPRListRow = {
+  number: number;
+  title: string;
+  author: { login: string } | null;
+  url: string;
+  baseRefName: string;
+  state: string;
+};
 
-  const raw = JSON.parse(result.stdout) as Array<{
-    number: number;
-    title: string;
-    author: { login: string };
-    url: string;
-    baseRefName: string;
-    state: string;
-  }>;
-
-  return raw.map((pr) => ({
+function ghListItem(pr: GhPRListRow, reason?: PRListItem["reason"]): PRListItem {
+  return {
     id: String(pr.number),
     number: pr.number,
     title: pr.title,
-    author: pr.author.login,
+    author: pr.author?.login ?? "",
     url: pr.url,
     baseBranch: pr.baseRefName,
     state: (pr.state === "OPEN" ? "open" : pr.state === "MERGED" ? "merged" : "closed") as PRListItem["state"],
-  }));
+    ...(reason ? { reason } : {}),
+  };
+}
+
+async function ghPRListRows(runtime: PRRuntime, ref: GhPRRef, args: string[]): Promise<GhPRListRow[]> {
+  const result = await runtime.runCommand("gh", [
+    "pr", "list",
+    "--repo", repoFlag(ref),
+    "--json", GH_PR_LIST_FIELDS,
+    "--limit", String(GH_PR_LIST_LIMIT),
+    ...args,
+  ]);
+  if (result.exitCode !== 0) return [];
+  try {
+    const rows = JSON.parse(result.stdout) as unknown;
+    return Array.isArray(rows) ? (rows as GhPRListRow[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+async function ghPRByNumber(runtime: PRRuntime, ref: GhPRRef, number: string): Promise<GhPRListRow | null> {
+  const result = await runtime.runCommand("gh", ["pr", "view", number, "--repo", repoFlag(ref), "--json", GH_PR_LIST_FIELDS]);
+  if (result.exitCode !== 0) return null;
+  try {
+    return JSON.parse(result.stdout) as GhPRListRow;
+  } catch {
+    return null;
+  }
+}
+
+/** The first of each PR number, in the order given. */
+function uniqueByNumber(items: PRListItem[]): PRListItem[] {
+  const seen = new Set<number>();
+  return items.filter((item) => (seen.has(item.number) ? false : (seen.add(item.number), true)));
+}
+
+/**
+ * The PR switcher's list. Without a query: the open PRs that wait on the person's review, then their own open PRs,
+ * then the repository's newest. With one: GitHub's search over every PR (title, body, author, `is:`/`label:`
+ * qualifiers), and a bare number ("1205" or "#1205") is that PR itself, first.
+ */
+export async function fetchGhPRList(
+  runtime: PRRuntime,
+  ref: GhPRRef,
+  options: PRListOptions = {},
+): Promise<PRListItem[]> {
+  const query = options.query?.trim() ?? "";
+  if (query) {
+    const number = /^#?(\d+)$/.exec(query)?.[1];
+    const [exact, found] = await Promise.all([
+      number ? ghPRByNumber(runtime, ref, number) : Promise.resolve(null),
+      ghPRListRows(runtime, ref, ["--state", "all", "--search", query]),
+    ]);
+    return uniqueByNumber([...(exact ? [ghListItem(exact)] : []), ...found.map((pr) => ghListItem(pr))]);
+  }
+  const [review, authored, recent] = await Promise.all([
+    ghPRListRows(runtime, ref, ["--state", "open", "--search", "review-requested:@me"]),
+    ghPRListRows(runtime, ref, ["--state", "open", "--author", "@me"]),
+    ghPRListRows(runtime, ref, ["--state", "all"]),
+  ]);
+  return uniqueByNumber([
+    ...review.map((pr) => ghListItem(pr, "review-requested")),
+    ...authored.map((pr) => ghListItem(pr, "authored")),
+    ...recent.map((pr) => ghListItem(pr)),
+  ]);
 }
 
 // --- Marked text: a comment or a description section found again by its marker (pr-marked.ts) ---

@@ -465,6 +465,13 @@ export interface PRListItem {
   url: string;
   baseBranch: string;
   state: 'open' | 'closed' | 'merged';
+  /** Why the PR is near the top of the switcher: it waits on the person's review, or the person wrote it (GitHub). */
+  reason?: 'review-requested' | 'authored';
+}
+
+/** What the PR switcher asks for: with `query`, the platform's own search; without, the PRs that concern the person, then the newest. */
+export interface PRListOptions {
+  query?: string;
 }
 
 // --- Platform Capabilities ---

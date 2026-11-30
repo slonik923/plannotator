@@ -603,8 +603,8 @@ export async function startReviewServer(
   // capability, gated on the pool below (layerUpgradeAvailable).
   let layerPatchIncomplete = (options.prPatchIncomplete ?? false) && isPRMode;
   const layerUpgradeAvailable = !!options.worktreePool;
-  let prListCache: PRListItem[] | null = null;
-  let prListCacheTime = 0;
+  // The switcher's lists by query ("" = the default list), each kept 30 s.
+  let prListCache = new Map<string, { at: number; prs: PRListItem[] }>();
   const prSwitchCache = new Map<string, { metadata: PRMetadata; rawPatch: string; patchIncomplete?: boolean }>();
   if (isPRMode && prMetadata) {
     prSwitchCache.set(prMetadata.url, {
@@ -3401,13 +3401,15 @@ export async function startReviewServer(
               return Response.json({ error: "Not in PR mode" }, { status: 400 });
             }
             try {
+              const query = (url.searchParams.get("q") ?? "").trim().slice(0, 200);
               const now = Date.now();
-              if (prListCache && now - prListCacheTime < 30_000) {
-                return Response.json({ prs: prListCache });
+              const cached = prListCache.get(query);
+              if (cached && now - cached.at < 30_000) {
+                return Response.json({ prs: cached.prs });
               }
-              const prs = await fetchPRList(prRef);
-              prListCache = prs;
-              prListCacheTime = now;
+              const prs = await fetchPRList(prRef, query ? { query } : undefined);
+              if (prListCache.size > 50) prListCache.clear();
+              prListCache.set(query, { at: now, prs });
               return Response.json({ prs });
             } catch (err) {
               return Response.json({ error: "Failed to fetch PR list" }, { status: 500 });
@@ -3454,7 +3456,7 @@ export async function startReviewServer(
               currentPRDiffScope = "layer";
               layerPatchIncomplete = pr.patchIncomplete ?? false;
               draftKey = contentHash(pr.rawPatch);
-              prListCache = null;
+              prListCache = new Map();
               captureDiffFingerprint();
 
               // Recompute stack info

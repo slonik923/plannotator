@@ -19,6 +19,7 @@ import type {
   PRReviewSubmissionResult,
   PRStackTree,
   PRListItem,
+  PRListOptions,
   PRAuthResult,
 } from "@plannotator/shared/pr-types";
 import {
@@ -214,6 +215,7 @@ export function fetchPRStack(
 
 export function fetchPRList(
   ref: PRRef,
+  options?: PRListOptions,
 ): Promise<PRListItem[]> {
-  return fetchPRListCore(runtime, ref);
+  return fetchPRListCore(runtime, ref, options);
 }
