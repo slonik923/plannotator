@@ -58,6 +58,22 @@ describe.skipIf(!hasDom)('fitting names to their room', () => {
     expect(host.querySelector('[data-branch-shown]')!.textContent).toBe('fea…v2-final');
   });
 
+  test('a name the page draws in its room stays whole though the canvas measures it wider', async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<EllipsisName text="paymentSchedule.ts" />));
+    const name = () => host!.querySelector<HTMLElement>('[data-ellipsis-shown]')!.textContent;
+    // The canvas reads 18 characters as 126px; the page draws them in 112px, and the row is 114px wide.
+    await act(async () => layout!.resize((element) => (element.matches('[data-ellipsis-name]') ? 114 : element.matches('[data-full]') ? 112 : undefined)));
+    expect(name()).toBe('paymentSchedule.ts');
+    // The copy is a box a resize observer can measure: an inline one reads as 0 wide in a browser.
+    expect(host!.querySelector('[data-full]')!.className).toContain('inline-block');
+    // Narrower than the drawn name: cut as before.
+    await act(async () => layout!.resize((element) => (element.matches('[data-ellipsis-name]') ? 90 : undefined)));
+    expect(name()).toBe('…Schedule.ts');
+  });
+
   test('a name cut while its row was narrow is shown whole once the row has room for it', async () => {
     host = document.createElement('div');
     document.body.appendChild(host);
