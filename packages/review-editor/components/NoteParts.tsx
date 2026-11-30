@@ -1,4 +1,6 @@
 import React from 'react';
+import { ClampedCommentBody } from './ClampedCommentBody';
+import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { NoteKindDot, noteKindColor } from '@plannotator/ui/components/NoteKindBadge';
 import { NOTE_STATUS_LABEL, noteKindLabel, type NoteStatus } from '@plannotator/ui/utils/noteAnnotations';
 
@@ -132,5 +134,61 @@ export const NoteRowActions: React.FC<{ onComment: () => void; onHide?: () => vo
         ×
       </button>
     )}
+  </div>
+);
+
+/**
+ * An agent's note as a compact row: the kind in a narrow left column, the words beside it, its actions floating on
+ * hover. The same for a note on a line (InlineAnnotation) and a note on a whole file (FileCommentBanner).
+ */
+export const CompactNoteRow: React.FC<{
+  id: string;
+  kind?: string;
+  text?: string;
+  postedAt?: number;
+  status?: NoteStatus;
+  selected: boolean;
+  /** A note on a whole file says so beside its kind. */
+  wholeFile?: boolean;
+  onSelect: (id: string) => void;
+  onComment: () => void;
+  onHide?: () => void;
+  onReveal?: (id: string) => void;
+  /** More under the words (an agent's reasoning, a suggestion). */
+  children?: React.ReactNode;
+}> = ({ id, kind, text, postedAt, status, selected, wholeFile = false, onSelect, onComment, onHide, onReveal, children }) => (
+  <div
+    className={`review-comment is-note group${selected ? ' is-selected' : ''}`}
+    style={{ '--kc': noteKindColor(kind) } as React.CSSProperties}
+    data-annotation-id={id}
+    data-annotation-type="note"
+    data-note-scope={wholeFile ? 'file' : 'line'}
+    onClick={() => onSelect(id)}
+  >
+    <div className="grid grid-cols-[7.5em_minmax(0,1fr)] items-baseline gap-x-2.5">
+      <div className="flex min-w-0 flex-col items-start gap-0.5">
+        <span
+          data-note-kind={kind?.trim() || undefined}
+          className="max-w-full truncate font-sans text-[10.5px] font-semibold uppercase leading-[1.7] tracking-[0.04em]"
+          style={{ color: noteKindColor(kind) }}
+        >
+          {noteKindLabel(kind)}
+        </span>
+        {wholeFile && (
+          <span data-note-whole-file="" className="text-[10px] leading-snug text-muted-foreground" title="This note is about the whole file">
+            whole file
+          </span>
+        )}
+        {postedAt && (
+          <span data-comment-posted="" className="flex-none rounded-full border border-border px-1.5 text-[10px] leading-snug text-muted-foreground" title="Posted to the pull request">Posted</span>
+        )}
+        {status && <NoteStatusChip status={status} onReveal={onReveal} />}
+      </div>
+      <div className="min-w-0">
+        {text && <ClampedCommentBody className="review-comment-body">{renderInlineMarkdown(text)}</ClampedCommentBody>}
+        {children}
+      </div>
+    </div>
+    <NoteRowActions onComment={onComment} onHide={onHide} selected={selected} />
   </div>
 );

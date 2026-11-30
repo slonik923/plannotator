@@ -46,11 +46,12 @@ export function groupChapterNotes(
 
 /**
  * A chapter that holds only parts of a file (ranges) lists only the notes inside them: a note on lines the chapter
- * holds, on its side. A note on the whole file, or on no line, belongs to the chapter that holds the file whole.
+ * holds, on its side. A note on the whole file, or on no line, belongs to every chapter that shows the file.
  */
 function noteInChapterRanges(note: CodeAnnotation, ranges: readonly GuideDiffRange[] | undefined): boolean {
   if (!ranges || ranges.length === 0) return true;
-  if ((note.scope ?? 'line') !== 'line' || note.lineStart <= 0) return false;
+  // A note on the whole file belongs to every chapter that shows the file.
+  if ((note.scope ?? 'line') !== 'line' || note.lineStart <= 0) return true;
   return ranges.some((r) => r.side === note.side && note.lineStart <= r.end && note.lineEnd >= r.start);
 }
 

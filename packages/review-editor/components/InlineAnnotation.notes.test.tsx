@@ -215,4 +215,19 @@ describe.skipIf(!hasDom)('a file note (file banner)', () => {
     await act(async () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Save comment')!.click());
     expect(calls.comments[0]).toMatchObject({ text: 'Races with the cache.', forClaude: 'Name the cache', fromNote: { id: 'note-1' } });
   });
+
+  test('drawn like a line note, its kind first and marked as about the whole file', async () => {
+    const { FileCommentCard } = await import('./FileCommentBanner');
+    const check: CodeAnnotation = { ...note, id: 'note-2', kind: 'check', scope: 'file', lineStart: 0, lineEnd: 0 };
+    const el = await mount(
+      <NoteActionsProvider value={recorder().actions}>
+        <FileCommentCard comment={check} isSelected={false} onSelect={() => {}} onEdit={() => {}} onDelete={() => {}} />
+      </NoteActionsProvider>,
+    );
+    const row = el.querySelector('[data-annotation-type="note"]')!;
+    expect(row.getAttribute('data-note-scope')).toBe('file');
+    expect(row.querySelector('[data-note-kind]')!.textContent).toBe('Check');
+    expect(row.querySelector('[data-note-whole-file]')).not.toBeNull();
+    expect(row.querySelector('[data-note-hide]')).not.toBeNull();
+  });
 });
