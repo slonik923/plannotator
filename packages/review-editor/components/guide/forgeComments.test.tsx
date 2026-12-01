@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { PRContext, PRMetadata, PRReviewThread } from '@plannotator/shared/pr-types';
-import { chapterThreads, ForgeThreadCard, forgeThreadLineNotes, GuideChapterComments, GuideDiscussion } from './forgeComments';
+import { ChapterOpenComments, chapterThreads, ForgeThreadCard, forgeThreadLineNotes, GuideChapterComments, GuideDiscussion } from './forgeComments';
 
 const hasDom = typeof document !== 'undefined';
 let host: HTMLDivElement | null = null;
@@ -118,4 +118,54 @@ describe('forge threads in the guide', () => {
     expect(el.querySelector('[data-review-state="CHANGES_REQUESTED"]')).not.toBeNull();
     expect([...el.querySelectorAll('a[data-forge-open]')].every((a) => a.getAttribute('target') === '_blank')).toBe(true);
   });
+  test.skipIf(!hasDom)("the Discussion folds bots' comments into one line, and shows them on demand", async () => {
+    const context = {
+      comments: [
+        comment('c1', 'ann', 'A person.', '2026-11-01T09:00:00Z'),
+        { ...comment('c2', 'github-actions[bot]', 'CI says hi.', '2026-11-02T09:00:00Z'), isBot: true },
+        { ...comment('c3', 'linear', 'Linked.', '2026-11-03T09:00:00Z'), isBot: true },
+      ],
+      reviews: [],
+    } as unknown as PRContext;
+    const el = await mount(<GuideDiscussion context={context} pr={pr} />);
+    // The folded line names the last person, not a bot.
+    expect(el.textContent).toContain('last: ann');
+    await act(async () => el.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    const ids = () => [...el.querySelectorAll('[data-guide-discussion-entry]')].map((e) => e.getAttribute('data-guide-discussion-id'));
+    expect(ids()).toEqual(['comment:c1']);
+    const toggle = el.querySelector<HTMLButtonElement>('[data-forge-bots-toggle]')!;
+    expect(toggle.textContent).toContain('2 from bots: github-actions, linear');
+    await act(async () => toggle.click());
+    expect(ids()).toEqual(['comment:c1', 'comment:c2', 'comment:c3']);
+    // A bot's name loses its [bot] suffix and gets a badge.
+    const bot = el.querySelector('[data-guide-discussion-id="comment:c2"] [data-forge-author]')!;
+    expect(bot.textContent).toContain('github-actions');
+    expect(bot.textContent).not.toContain('[bot]');
+    expect(bot.textContent?.endsWith('bot')).toBe(true);
+  });
+
+  test.skipIf(!hasDom)('a comment says when relatively, with the full date on hover', async () => {
+    const el = await mount(<ForgeThreadCard thread={thread('t1')} forge="GitHub" pr={pr} />);
+    const time = el.querySelector('time')!;
+    expect(time.getAttribute('dateTime')).toBe('2026-11-02T10:00:00Z');
+    expect(time.getAttribute('title')).toBeTruthy();
+  });
+
+  test.skipIf(!hasDom)("a chapter's header counts its open threads, and nothing when all are resolved", async () => {
+    const el = await mount(<ChapterOpenComments threads={[thread('a'), thread('b', { isResolved: true }), thread('c')]} forge="GitHub" />);
+    expect(el.querySelector('[data-guide-chapter-open-comments]')!.getAttribute('title')).toBe('2 open comments on GitHub in this chapter');
+    await act(async () => root!.render(<ChapterOpenComments threads={[thread('b', { isResolved: true })]} forge="GitHub" />));
+    expect(el.querySelector('[data-guide-chapter-open-comments]')).toBeNull();
+  });
+
+
+  test.skipIf(!hasDom)('an author shows with their avatar, and a time in words with the full date on hover', async () => {
+    const t = thread('t9', { comments: [{ ...comment('x', 'ann', 'Hi'), avatarUrl: 'https://avatars.example/ann.png' }] });
+    const el = await mount(<ForgeThreadCard thread={t} forge="GitHub" pr={pr} />);
+    expect(el.querySelector('[data-forge-author="ann"] img')!.getAttribute('src')).toBe('https://avatars.example/ann.png');
+    const time = el.querySelector('time')!;
+    expect(time.getAttribute('dateTime')).toBe('2026-11-02T10:00:00Z');
+    expect(time.getAttribute('title')).toBeTruthy();
+  });
+
 });
