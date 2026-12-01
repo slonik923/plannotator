@@ -431,6 +431,8 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
   const tab = host.renderSectionTab?.(index, { folded: isCollapsed, diffs: section.diffs.length, title: section.title }) ?? null;
   // A host's content at the foot of the prose column (VS Code: ask about this chapter); nothing otherwise.
   const footer = host.renderSectionFooter?.(index) ?? null;
+  // A host's mark beside the +/− counts (the review app: open comments on the PR); nothing otherwise.
+  const badge = host.renderSectionBadge?.(index) ?? null;
   const tabbed = tab !== null && tab !== undefined && tab !== false;
   const withTab = (card: React.ReactNode, fill: string) =>
     tabbed ? (
@@ -466,6 +468,7 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/70">{section.title}</span>
           {section.attention && <GuideAttentionChip level={section.attention.level} />}
           <ChapterChanges {...chapterChanges} />
+          {badge}
           <span className="flex-shrink-0 text-[11px] text-muted-foreground/60">
             {section.diffs.length} diff{section.diffs.length !== 1 ? 's' : ''}
             {reviewed ? ' · reviewed' : ''}
@@ -518,7 +521,10 @@ export const GuideSectionCard: React.FC<GuideSectionCardProps> = ({
                   Reviewed
                 </button>
               )}
-              <ChapterChanges {...chapterChanges} className="ml-auto" />
+              <span className="ml-auto flex items-center gap-2">
+                {badge}
+                <ChapterChanges {...chapterChanges} />
+              </span>
             </div>
             )}
 

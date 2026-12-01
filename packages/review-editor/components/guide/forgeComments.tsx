@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import type { GuideDiffRange } from '@plannotator/core/guide-notes';
 import { getPlatformLabel, type PRContext, type PRMetadata, type PRReviewThread } from '@plannotator/shared/pr-types';
 import { MarkdownBody } from '../MarkdownBody';
+import { threadCodeContext } from '../../utils/threadCode';
 import { Reactions } from '../Reactions';
 import { emojifyMarkdown } from '../../utils/emojiShortcodes';
 import { ClampedCommentBody } from '../ClampedCommentBody';
@@ -11,6 +12,8 @@ import { prThreadPlace } from '../../live/PRThreadCard';
 import type { ForgeThreadOrigin } from '../../utils/forgeLinks';
 import { NoteOrigin, ForgeStateChip } from '../NoteParts';
 import { NOTE_WORDING_LABEL } from '@plannotator/ui/utils/noteAnnotations';
+import { Avatar } from '../Avatar';
+import { fullTime, relativeTime } from '../../utils/relativeTime';
 
 /** A thread that is the reviewer's own comment: the note it came from, who worded it, and where it stands. */
 export function ThreadOriginLine({ origin, forge }: { origin?: ForgeThreadOrigin; forge: string }) {
@@ -30,7 +33,36 @@ export function ThreadOriginLine({ origin, forge }: { origin?: ForgeThreadOrigin
  * Discussion block under the guide's header. Every one opens on the forge in a new tab; nothing is posted from here.
  */
 
-const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
+/** An account the forge runs for an app (GitHub Actions, Linear, a code scanner): its comments fold away by default. */
+export function isBotAuthor(author: { author: string; isBot?: boolean }): boolean {
+  return author.isBot === true || /\[bot\]$/i.test(author.author);
+}
+
+/** A login as the forge shows it, without the `[bot]` suffix (the bot badge says it). */
+const shownName = (name: string) => name.replace(/\[bot\]$/i, '');
+
+/** When, as GitHub says it ("3 h ago", "yesterday", "Nov 30"), the full date and time on hover. */
+export function When({ at, className = '' }: { at: string; className?: string }) {
+  const label = relativeTime(at);
+  if (!label) return null;
+  return (
+    <time dateTime={at} title={fullTime(at)} className={className}>
+      {label}
+    </time>
+  );
+}
+
+/** Who wrote it: their avatar, their name, and a "bot" badge for an app's account. */
+export function ForgeAuthor({ name, avatarUrl, isBot, size = 16, className = '' }: { name: string; avatarUrl?: string; isBot?: boolean; size?: number; className?: string }) {
+  const bot = isBotAuthor({ author: name, isBot });
+  return (
+    <span data-forge-author={name} className={`inline-flex min-w-0 items-center gap-1.5 ${className}`}>
+      <Avatar src={avatarUrl} name={shownName(name)} size={size} />
+      <span className="min-w-0 truncate font-medium text-foreground">{shownName(name)}</span>
+      {bot && <span className="flex-none rounded border border-border px-1 text-[9.5px] font-medium uppercase leading-[14px] tracking-[0.03em] text-muted-foreground">bot</span>}
+    </span>
+  );
+}
 
 /** A comment's text as the forge shows it: HTML comments (bots' hidden markers) are not drawn there either. */
 export function visibleBody(text: string): string {
@@ -149,8 +181,8 @@ export function ForgeThreadCard({ thread, forge, pr, origin }: { thread: PRRevie
     >
       <div className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] text-muted-foreground">
         <span className="font-sans text-[10.5px] font-semibold uppercase tracking-[0.04em] text-foreground/80">{forge}</span>
-        <span className="font-medium text-foreground">{first.author}</span>
-        <span>{day(first.createdAt)}</span>
+        <ForgeAuthor name={first.author} avatarUrl={first.avatarUrl} isBot={first.isBot} size={16} />
+        <When at={first.createdAt} />
         {shown.length > 1 && <span>· {shown.length - 1} repl{shown.length === 2 ? 'y' : 'ies'}</span>}
         {thread.isResolved && <span className="rounded-full border border-border px-1.5 text-[10px]">Resolved</span>}
         {thread.isOutdated && <span className="rounded-full border border-border px-1.5 text-[10px]">Outdated</span>}
@@ -172,13 +204,13 @@ export function ForgeThreadCard({ thread, forge, pr, origin }: { thread: PRRevie
           {shown.map((comment) => (
             <div key={comment.id} className="flex flex-col gap-1 px-3 py-2">
               {comment !== first && (
-                <div className="flex items-baseline gap-1.5 text-[12px] text-muted-foreground">
-                  <span className="font-medium text-foreground">{comment.author}</span>
-                  <span>{day(comment.createdAt)}</span>
+                <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
+                  <ForgeAuthor name={comment.author} avatarUrl={comment.avatarUrl} isBot={comment.isBot} size={16} />
+                  <When at={comment.createdAt} />
                 </div>
               )}
               <ClampedCommentBody>
-                <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(comment.body)} textClassName="text-[13px]" />
+                <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(comment.body)} code={threadCodeContext(thread)} textClassName="text-[13px]" />
               </ClampedCommentBody>
               <Reactions reactions={comment.reactions} />
             </div>
@@ -227,6 +259,21 @@ export function chapterThreads(
   });
 }
 
+/** In a chapter's header: how many of its threads on the forge are still open, "💬 2". Nothing when none are. */
+export function ChapterOpenComments({ threads, forge }: { threads: readonly PRReviewThread[]; forge: string }) {
+  const open = threads.filter((t) => !t.isResolved).length;
+  if (open === 0) return null;
+  const label = `${open} open comment${open === 1 ? '' : 's'} on ${forge} in this chapter`;
+  return (
+    <span data-guide-chapter-open-comments={open} title={label} aria-label={label} className="inline-flex flex-shrink-0 items-center gap-1 rounded-full border border-border px-1.5 text-[11px] leading-[18px] text-muted-foreground tabular-nums">
+      <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M8 10h8M8 14h5M21 12c0 4.4-4 8-9 8-1.5 0-2.9-.3-4.1-.9L3 20l1.3-3.9C3.5 14.9 3 13.5 3 12c0-4.4 4-8 9-8s9 3.6 9 8z" />
+      </svg>
+      {open}
+    </span>
+  );
+}
+
 /** At a chapter's foot: the forge's threads on its code, one line each, with a way to the forge. */
 export function GuideChapterComments({
   threads,
@@ -258,7 +305,7 @@ export function GuideChapterComments({
                 className="flex min-w-0 flex-1 items-baseline gap-2 text-left text-[12.5px]"
                 title={`${thread.path}${place ? `:${place.line}` : ''}`}
               >
-                <span className="flex-none font-medium text-foreground">{first.author}</span>
+                <ForgeAuthor name={first.author} avatarUrl={first.avatarUrl} isBot={first.isBot} size={14} className="flex-none self-center" />
                 <span className="min-w-0 truncate text-muted-foreground">{firstLine(first.body)}</span>
                 {thread.comments.length > 1 && <span className="flex-none text-[11px] text-muted-foreground">+{thread.comments.length - 1}</span>}
               </button>
@@ -272,8 +319,8 @@ export function GuideChapterComments({
 }
 
 export type DiscussionEntry =
-  | { kind: 'comment'; id: string; author: string; at: string; body: string; url?: string; reactions?: PRContext['comments'][number]['reactions'] }
-  | { kind: 'review'; id: string; author: string; at: string; body: string; url?: string; state: string };
+  | { kind: 'comment'; id: string; author: string; avatarUrl?: string; isBot?: boolean; at: string; body: string; url?: string; reactions?: PRContext['comments'][number]['reactions'] }
+  | { kind: 'review'; id: string; author: string; avatarUrl?: string; isBot?: boolean; at: string; body: string; url?: string; state: string };
 
 const REVIEW_STATE: Record<string, string> = {
   APPROVED: 'Approved',
@@ -288,10 +335,10 @@ const REVIEW_STATE: Record<string, string> = {
  */
 export function discussionEntries(context: PRContext | null | undefined): DiscussionEntry[] {
   if (!context) return [];
-  const comments: DiscussionEntry[] = context.comments.map((c) => ({ kind: 'comment', id: c.id, author: c.author, at: c.createdAt, body: c.body, url: c.url, reactions: c.reactions }));
+  const comments: DiscussionEntry[] = context.comments.map((c) => ({ kind: 'comment', id: c.id, author: c.author, avatarUrl: c.avatarUrl, isBot: isBotAuthor(c), at: c.createdAt, body: c.body, url: c.url, reactions: c.reactions }));
   const reviews: DiscussionEntry[] = context.reviews
     .filter((r) => r.state !== 'PENDING' && (visibleBody(r.body) || r.state !== 'COMMENTED'))
-    .map((r) => ({ kind: 'review', id: r.id, author: r.author, at: r.submittedAt, body: r.body, url: r.url, state: r.state }));
+    .map((r) => ({ kind: 'review', id: r.id, author: r.author, avatarUrl: r.avatarUrl, isBot: isBotAuthor(r), at: r.submittedAt, body: r.body, url: r.url, state: r.state }));
   return [...comments, ...reviews].sort((a, b) => a.at.localeCompare(b.at));
 }
 
@@ -321,19 +368,29 @@ export function ReviewStateBadge({ state }: { state: string }) {
 }
 
 /** A review with no words of its own, as one line: "✓ ann approved these changes · Nov 30". */
-export function ReviewEventLine({ author, state, at, url, forge, className = '', compact = false }: { author: string; state: string; at: string; url?: string; forge: string; className?: string; compact?: boolean }) {
+export function ReviewEventLine({ author, avatarUrl, state, at, url, forge, className = '', compact = false }: { author: string; avatarUrl?: string; state: string; at: string; url?: string; forge: string; className?: string; compact?: boolean }) {
   const event = reviewEvent(state);
-  // In a narrow panel: the verdict's own word ("Approved") and the link as an icon, so the name keeps its room.
+  // In a narrow panel: the verdict's own word ("Approved"), no avatar, and the date as the link, so the name keeps its room.
   const verb = compact ? reviewStateLabel(state).toLowerCase() : event.verb;
   return (
-    <div data-review-event={state} className={`flex min-w-0 items-center gap-2 text-[12.5px] text-muted-foreground ${className}`}>
+    <div data-review-event={state} className={`flex min-w-0 items-center ${compact ? 'gap-1.5' : 'gap-2'} text-[12.5px] text-muted-foreground ${className}`}>
       <span aria-hidden className={`flex h-5 w-5 flex-none items-center justify-center rounded-full border text-[11px] ${event.tone}`}>{event.mark}</span>
-      <span className="min-w-0 truncate">
-        <span className="font-medium text-foreground">{author}</span> {verb}
+      <span className="flex min-w-0 items-center">
+        {compact ? <span className="min-w-0 truncate font-medium text-foreground">{shownName(author)}</span> : <ForgeAuthor name={author} avatarUrl={avatarUrl} size={16} className="min-w-0" />}
+        <span className="flex-none whitespace-pre">{verb.startsWith("'") ? verb : ` ${verb}`}</span>
       </span>
-      <span className="flex-none">· {day(at)}</span>
-      <span className="flex-1" />
-      <OpenOnForge url={url} forge={forge} iconOnly={compact} />
+      {compact ? (
+        // In a narrow panel the date is the link, as on GitHub, so the name keeps its room.
+        <a href={url} target="_blank" rel="noreferrer" data-forge-open="" onClick={(e) => e.stopPropagation()} title={`Open on ${forge} in a new tab`} className="flex-none hover:text-foreground hover:underline">
+          · <When at={at} />
+        </a>
+      ) : (
+        <>
+          <span className="flex-none">· <When at={at} /></span>
+          <span className="flex-1" />
+          <OpenOnForge url={url} forge={forge} />
+        </>
+      )}
     </div>
   );
 }
@@ -341,19 +398,50 @@ export function ReviewEventLine({ author, state, at, url, forge, className = '',
 /** How many of the newest entries the Discussion shows before "Show all". */
 const DISCUSSION_SHOWN = 3;
 
-/** Under the guide's header: the PR's general comments and review summaries, oldest first, read only. */
+/** A list's bots, as one line: "4 from bots: github-actions, linear". */
+export function botsSummary(entries: readonly { author: string }[]): string {
+  const names = [...new Set(entries.map((e) => shownName(e.author)))];
+  const shown = names.slice(0, 3).join(', ') + (names.length > 3 ? `, +${names.length - 3}` : '');
+  return `${entries.length} from bot${entries.length === 1 ? '' : 's'}: ${shown}`;
+}
+
+/** The control that shows or folds a list's bot comments. */
+export function BotsToggle({ bots, shown, onToggle, className = '' }: { bots: readonly { author: string }[]; shown: boolean; onToggle: () => void; className?: string }) {
+  if (bots.length === 0) return null;
+  return (
+    <button
+      type="button"
+      data-forge-bots-toggle={shown ? 'shown' : 'folded'}
+      onClick={onToggle}
+      aria-expanded={shown}
+      className={`flex w-full min-w-0 items-center gap-1.5 text-left text-[11.5px] text-muted-foreground hover:text-foreground ${className}`}
+    >
+      <svg className={`h-3 w-3 flex-none transition-transform ${shown ? 'rotate-90' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
+        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+      </svg>
+      <span className="min-w-0 truncate">{shown ? 'Fold' : 'Show'} {botsSummary(bots)}</span>
+    </button>
+  );
+}
+
+/** Under the guide's header: the PR's general comments and review summaries, oldest first, read only. Bots' comments fold into one line. */
 export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr: PRMetadata | null }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(false);
+  const [showBots, setShowBots] = useState(false);
   const [target, setTarget] = useState<string | null>(null);
   const forge = pr ? getPlatformLabel(pr) : 'GitHub';
   const listRef = React.useRef<HTMLUListElement>(null);
+  const entries = useMemo(() => discussionEntries(context), [context]);
+  const entriesRef = React.useRef(entries);
+  entriesRef.current = entries;
   React.useEffect(() => {
     const onReveal = (event: Event) => {
       const id = (event as CustomEvent<{ id: string }>).detail?.id;
       if (!id) return;
       setOpen(true);
       setAll(true);
+      if (entriesRef.current.some((e) => `${e.kind}:${e.id}` === id && e.isBot)) setShowBots(true);
       setTarget(id);
     };
     window.addEventListener(GUIDE_DISCUSSION_REVEAL, onReveal);
@@ -362,12 +450,13 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
   React.useEffect(() => {
     if (!target || !open) return;
     listRef.current?.querySelector(`[data-guide-discussion-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  }, [target, open, all]);
+  }, [target, open, all, showBots]);
   const images = proxiesGitHubImages(pr);
-  const entries = useMemo(() => discussionEntries(context), [context]);
   if (entries.length === 0) return null;
-  const shown = all ? entries : entries.slice(-DISCUSSION_SHOWN);
-  const last = entries[entries.length - 1]!;
+  const bots = entries.filter((e) => e.isBot);
+  const visible = showBots ? entries : entries.filter((e) => !e.isBot);
+  const shown = all ? visible : visible.slice(-DISCUSSION_SHOWN);
+  const last = [...entries].reverse().find((e) => !e.isBot) ?? entries[entries.length - 1]!;
   return (
     <section data-guide-discussion="" data-open={open ? '' : undefined} className="mt-5 max-w-[72ch] rounded-lg border border-border/60 bg-card/50">
       <div className={`flex items-center justify-between gap-2 px-4 py-2 text-[11px] font-medium uppercase tracking-[0.04em] text-muted-foreground ${open ? 'border-b border-border/60' : ''}`}>
@@ -376,11 +465,11 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
             <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
           </svg>
           <span>Discussion on {forge} <span className="tabular-nums">{entries.length}</span></span>
-          {!open && <span className="min-w-0 truncate normal-case tracking-normal">· last: {last.author}, {day(last.at)}</span>}
+          {!open && <span className="min-w-0 truncate normal-case tracking-normal">· last: {shownName(last.author)}, {relativeTime(last.at)}</span>}
         </button>
-        {open && entries.length > DISCUSSION_SHOWN && (
+        {open && visible.length > DISCUSSION_SHOWN && (
           <button type="button" onClick={() => setAll((a) => !a)} className="normal-case tracking-normal hover:text-foreground">
-            {all ? `Show the last ${DISCUSSION_SHOWN}` : `Show all ${entries.length}`}
+            {all ? `Show the last ${DISCUSSION_SHOWN}` : `Show all ${visible.length}`}
           </button>
         )}
       </div>
@@ -393,19 +482,20 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
               data-guide-discussion-id={`${entry.kind}:${entry.id}`}
               className={`px-4 py-2 transition-colors ${target === `${entry.kind}:${entry.id}` ? 'bg-primary/5' : ''}`}
             >
-              <ReviewEventLine author={entry.author} state={entry.state} at={entry.at} url={entry.url ?? pr?.url} forge={forge} />
+              <ReviewEventLine author={entry.author} avatarUrl={entry.avatarUrl} state={entry.state} at={entry.at} url={entry.url ?? pr?.url} forge={forge} />
             </li>
           ) : (
           <li
             key={`${entry.kind}:${entry.id}`}
             data-guide-discussion-entry={entry.kind}
             data-guide-discussion-id={`${entry.kind}:${entry.id}`}
+            data-bot={entry.isBot ? '' : undefined}
             className={`flex flex-col gap-1 px-4 py-2.5 transition-colors ${target === `${entry.kind}:${entry.id}` ? 'bg-primary/5' : ''}`}
           >
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
-              <span className="font-medium text-foreground">{entry.author}</span>
+              <ForgeAuthor name={entry.author} avatarUrl={entry.avatarUrl} isBot={entry.isBot} size={18} />
               {entry.kind === 'review' && <ReviewStateBadge state={entry.state} />}
-              <span>{day(entry.at)}</span>
+              <When at={entry.at} />
               <span className="flex-1" />
               <OpenOnForge url={entry.url ?? pr?.url} forge={forge} />
             </div>
@@ -418,6 +508,11 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
           </li>
           )
         ))}
+        {bots.length > 0 && (
+          <li className="px-4 py-2">
+            <BotsToggle bots={bots} shown={showBots} onToggle={() => setShowBots((b) => !b)} />
+          </li>
+        )}
       </ul>}
     </section>
   );
@@ -433,6 +528,18 @@ export interface PendingForgeComment {
 }
 
 const sidebarCard = 'group relative w-full rounded-md border border-border/60 bg-card/40 px-2.5 py-2 text-left text-xs transition-colors hover:border-border';
+
+/** Where a comment lives, in the narrow panel: GitHub's mark (its name on hover), or the forge's name for another. */
+function ForgeMark({ forge }: { forge: string }) {
+  if (forge !== 'GitHub') return <SidebarBadge>{forge}</SidebarBadge>;
+  return (
+    <span data-forge-mark={forge} title={`On ${forge}`} aria-label={`On ${forge}`} className="inline-flex flex-none text-muted-foreground">
+      <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+      </svg>
+    </span>
+  );
+}
 
 function SidebarBadge({ children, tone = 'muted' }: { children: React.ReactNode; tone?: 'muted' | 'pending' }) {
   return (
@@ -481,12 +588,12 @@ export function ForgeSidebarThread({
         className="block w-full text-left"
       >
         <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
-          {pending && !origin ? <SidebarBadge tone="pending">Pending on {forge}</SidebarBadge> : <SidebarBadge>{forge}</SidebarBadge>}
+          {pending && !origin ? <SidebarBadge tone="pending">Pending on {forge}</SidebarBadge> : <ForgeMark forge={forge} />}
           {place && <span className="font-mono">L{place.line}</span>}
-          <span className="min-w-0 truncate font-medium text-foreground">{first.author}</span>
-          {thread.isResolved && <span>· resolved</span>}
-          {thread.isOutdated && <span>· outdated</span>}
-          <span className="ml-auto flex-none">{day(first.createdAt)}</span>
+          <ForgeAuthor name={first.author} avatarUrl={first.avatarUrl} isBot={first.isBot} size={14} />
+          {thread.isResolved && <span className="flex-none">· resolved</span>}
+          {thread.isOutdated && <span className="flex-none">· outdated</span>}
+          <When at={first.createdAt} className="ml-auto flex-none" />
         </span>
         {origin && <span className="mb-1 block"><ThreadOriginLine origin={origin} forge={forge} /></span>}
         {!open && <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{firstLine(first.body)}</span>}
@@ -498,17 +605,17 @@ export function ForgeSidebarThread({
       </button>
       {open && (
         <div data-forge-thread-full="" className="flex flex-col gap-2">
-          <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(first.body)} textClassName="text-[12.5px]" />
+          <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(first.body)} code={threadCodeContext(thread)} textClassName="text-[12.5px]" />
           <Reactions reactions={first.reactions} />
           {replies.length > 0 && (
             <ul data-forge-replies="" className="flex flex-col gap-2 border-l border-border pl-2">
               {replies.map((reply) => (
                 <li key={reply.id} className="flex flex-col gap-0.5">
-                  <span className="text-[11px] text-muted-foreground">
-                    <span className="mr-1 font-medium text-foreground">{reply.author}</span>
-                    {day(reply.createdAt)}
+                  <span className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <ForgeAuthor name={reply.author} avatarUrl={reply.avatarUrl} isBot={reply.isBot} size={14} />
+                    <When at={reply.createdAt} />
                   </span>
-                  <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(reply.body)} textClassName="text-[12.5px]" />
+                  <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(reply.body)} code={threadCodeContext(thread)} textClassName="text-[12.5px]" />
                   <Reactions reactions={reply.reactions} />
                 </li>
               ))}
@@ -534,7 +641,7 @@ export function ForgeSidebarEntry({ entry, forge, prUrl, pr = null }: { entry: D
   if (entry.kind === 'review' && !visibleBody(entry.body)) {
     return (
       <div data-sidebar-forge-entry={entry.kind} className={sidebarCard}>
-        <ReviewEventLine compact author={entry.author} state={entry.state} at={entry.at} url={entry.url ?? prUrl} forge={forge} />
+        <ReviewEventLine compact author={entry.author} avatarUrl={entry.avatarUrl} state={entry.state} at={entry.at} url={entry.url ?? prUrl} forge={forge} />
       </div>
     );
   }
@@ -550,10 +657,10 @@ export function ForgeSidebarEntry({ entry, forge, prUrl, pr = null }: { entry: D
         className="block w-full text-left"
       >
         <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
-          <SidebarBadge>{forge}</SidebarBadge>
-          <span className="min-w-0 truncate font-medium text-foreground">{entry.author}</span>
+          <ForgeMark forge={forge} />
+          <ForgeAuthor name={entry.author} avatarUrl={entry.avatarUrl} isBot={entry.isBot} size={14} />
           {entry.kind === 'review' && <ReviewStateBadge state={entry.state} />}
-          <span className="ml-auto flex-none">{day(entry.at)}</span>
+          <When at={entry.at} className="ml-auto flex-none" />
         </span>
         {!open && text && <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{text}</span>}
       </button>

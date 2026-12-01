@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
 import { getPlatformLabel } from '@plannotator/shared/pr-types';
-import { chapterThreads, forgeThreadLineNotes, GuideChapterComments, GuideDiscussion } from './forgeComments';
+import { ChapterOpenComments, chapterThreads, forgeThreadLineNotes, GuideChapterComments, GuideDiscussion } from './forgeComments';
 import { GuideHostProvider, type GuideDiffRendererContext, type GuideGlobalComments, type GuideHostValue } from '@plannotator/guide-viewer/host';
 import { useReviewState } from '../../dock/ReviewStateContext';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeView';
@@ -84,6 +84,14 @@ export const ReviewGuideHost: React.FC<{
     },
     [chapterFiles, chapterRanges, notesAnnotations, onNavigateToAnnotation, hiddenNoteIds, noteStatuses, threads, forge, state.onGuideRevealFile],
   );
+  const renderSectionBadge = useCallback(
+    (index: number) => {
+      const files = chapterFiles?.[index];
+      if (!files || !threads) return null;
+      return <ChapterOpenComments threads={chapterThreads(threads, files, chapterRanges?.[index])} forge={forge} />;
+    },
+    [chapterFiles, chapterRanges, threads, forge],
+  );
   const renderDiscussion = useCallback(() => (pr ? <GuideDiscussion context={prContext} pr={pr} /> : null), [pr, prContext]);
 
   const getDiffRendererProps = useCallback(
@@ -163,10 +171,10 @@ export const ReviewGuideHost: React.FC<{
       diffStyle: state.diffStyle === 'split' ? 'split' : 'unified',
       ...(globalComments ? { globalComments } : {}),
       ...(collapseAll ? { collapseAll } : {}),
-      ...(chapterFiles ? { renderSectionFooter } : {}),
+      ...(chapterFiles ? { renderSectionFooter, renderSectionBadge } : {}),
       renderDiscussion,
     }),
-    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter, renderDiscussion],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter, renderSectionBadge, renderDiscussion],
   );
 
   return <GuideHostProvider value={value}>{children}</GuideHostProvider>;

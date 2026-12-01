@@ -23,7 +23,8 @@ import { AITab } from './AITab';
 import { AgentsTab, type AgentLaunchParams, type AgentLaunchResult } from '@plannotator/ui/components/AgentsTab';
 import type { FindingLike } from '@plannotator/ui/components/AgentsTab';
 import type { PRMetadata, PRReviewThread } from '@plannotator/shared/pr-types';
-import { ForgeSidebarEntry, ForgeSidebarPending, ForgeSidebarThread, isPendingThread, pendingNotInThreads, type DiscussionEntry, type PendingForgeComment } from './guide/forgeComments';
+import { BotsToggle, ForgeSidebarEntry, ForgeSidebarPending, ForgeSidebarThread, isPendingThread, pendingNotInThreads, type DiscussionEntry, type PendingForgeComment } from './guide/forgeComments';
+import { COMMENT_FILTERS, keepEntry, keepThread, type CommentFilter } from '../utils/commentFilter';
 import { prThreadPlace } from '../live/PRThreadCard';
 import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
 import type { AIChatEntry, PendingPermission } from '../hooks/useAIChat';
@@ -60,6 +61,53 @@ export interface SidebarForgeComments {
   links?: ForgeLinks;
   /** Forge threads that are the reviewer's own pending comments. */
   pendingThreadIds?: ReadonlySet<string>;
+  /** The reviewer's login on the forge, for the Mine filter. */
+  me?: string | null;
+}
+
+const FILTER_KEY = 'plannotator.review.commentFilter';
+function readFilter(): { filter: CommentFilter; hideResolved: boolean } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILTER_KEY) ?? 'null');
+    if (saved && COMMENT_FILTERS.some((f) => f.id === saved.filter)) return { filter: saved.filter, hideResolved: saved.hideResolved === true };
+  } catch {
+    // No storage (a private window, a test): the defaults.
+  }
+  return { filter: 'all', hideResolved: false };
+}
+
+/** Above the comments when the PR has its own: which to list, and whether resolved threads show. */
+function CommentFilterBar({ filter, hideResolved, onChange }: { filter: CommentFilter; hideResolved: boolean; onChange: (next: { filter: CommentFilter; hideResolved: boolean }) => void }) {
+  return (
+    <div data-comment-filter="" className="flex flex-wrap items-center gap-1 px-1">
+      <div role="radiogroup" aria-label="Show comments" className="flex items-center rounded-md border border-border/60 p-0.5">
+        {COMMENT_FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            role="radio"
+            aria-checked={filter === f.id}
+            data-comment-filter-option={f.id}
+            title={f.title}
+            onClick={() => onChange({ filter: f.id, hideResolved })}
+            className={`rounded px-2 py-0.5 text-[11px] transition-colors ${filter === f.id ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        aria-pressed={hideResolved}
+        data-comment-filter-resolved={hideResolved ? 'hidden' : 'shown'}
+        onClick={() => onChange({ filter, hideResolved: !hideResolved })}
+        className={`ml-auto rounded px-1.5 py-0.5 text-[11px] transition-colors ${hideResolved ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+        title={hideResolved ? 'Show resolved threads' : 'Hide resolved threads'}
+      >
+        {hideResolved ? 'Resolved hidden' : 'Hide resolved'}
+      </button>
+    </div>
+  );
 }
 
 type FileItem =
@@ -377,7 +425,21 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
     () => pendingNotInThreads(forgePending, forgeThreads).filter((p) => !forge?.links?.claimedPending.has(p)),
     [forgePending, forgeThreads, forge?.links],
   );
+  const [listing, setListing] = React.useState(readFilter);
+  const changeListing = React.useCallback((next: { filter: CommentFilter; hideResolved: boolean }) => {
+    setListing(next);
+    try {
+      localStorage.setItem(FILTER_KEY, JSON.stringify(next));
+    } catch {
+      // No storage: the choice lasts for this page.
+    }
+  }, []);
+  const filterState = React.useMemo(() => ({ ...listing, me: forge?.me }), [listing, forge?.me]);
+  const [showBots, setShowBots] = React.useState(false);
   const forgeEntries = React.useMemo(() => [...(forge?.entries ?? [])].reverse(), [forge?.entries]);
+  const listedEntries = React.useMemo(() => forgeEntries.filter((e) => keepEntry(e, filterState)), [forgeEntries, filterState]);
+  const botEntries = React.useMemo(() => listedEntries.filter((e) => e.isBot), [listedEntries]);
+  const shownEntries = showBots ? listedEntries : listedEntries.filter((e) => !e.isBot);
   const forgeCount = forgeThreads.length + forgeExtraPending.length + forgeEntries.length;
   const totalCount = annotations.length + forgeCount + (editorAnnotations?.length ?? 0) + (descriptionAnnotations?.length ?? 0) + (commentAnnotations?.length ?? 0);
   const [copied, setCopied] = useState(false);
@@ -468,6 +530,21 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
     for (const items of byFile.values()) items.sort((a, b) => a.line - b.line);
     return byFile;
   }, [groupedAnnotations, forgeThreads, forgePending, forgeExtraPending, forge?.links]);
+  // What the filter lists: the reviewer's own comments and pending ones always (they are open, theirs, and unsent),
+  // forge threads as the filter says; a file left with nothing drops out.
+  const listedFileItems = React.useMemo(() => {
+    const listed = new Map<string, FileItem[]>();
+    for (const [path, items] of fileItems) {
+      const kept = items.filter((item) => {
+        if (item.kind !== 'thread') return true;
+        const origin = forge?.links ? threadOrigin(item.thread, forge.links, forge.pendingThreadIds) : undefined;
+        return keepThread(item.thread, { own: !!origin, pending: item.pending || !!origin?.pending }, filterState);
+      });
+      if (kept.length > 0) listed.set(path, kept);
+    }
+    return listed;
+  }, [fileItems, filterState, forge?.links, forge?.pendingThreadIds]);
+  const hiddenByFilter = forgeCount > 0 && (listing.filter !== 'all' || listing.hideResolved);
   const revealThread = React.useCallback((thread: PRReviewThread) => {
     const place = prThreadPlace(thread);
     if (place) forge?.onRevealLine?.(thread.path, place.line, place.side);
@@ -809,7 +886,8 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                 </PanelEmptyState>
               ) : (
                 <div className="p-2 space-y-4">
-                  {(generalAnnotations.length > 0 || forgeEntries.length > 0 || onAddGeneralComment) && (
+                  {forge && forgeCount > 0 && <CommentFilterBar filter={listing.filter} hideResolved={listing.hideResolved} onChange={changeListing} />}
+                  {(generalAnnotations.length > 0 || listedEntries.length > 0 || onAddGeneralComment) && (
                     <div>
                       {/* z above the file/PR sticky headers (z-10/z-20) so the
                           anchored composer popover is never painted under a
@@ -829,12 +907,13 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                           />
                         )}
                       </div>
-                      {(generalAnnotations.length > 0 || forgeEntries.length > 0) && (
+                      {(generalAnnotations.length > 0 || listedEntries.length > 0) && (
                         <div className="space-y-1">
                           {generalAnnotations.map((annotation) => renderAnnotationCard(annotation))}
-                          {forgeEntries.map((entry) => (
+                          {shownEntries.map((entry) => (
                             <ForgeSidebarEntry key={`${entry.kind}:${entry.id}`} entry={entry} pr={prMetadata ?? null} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} />
                           ))}
+                          <BotsToggle bots={botEntries} shown={showBots} onToggle={() => setShowBots((b) => !b)} className="px-1 py-1" />
                         </div>
                       )}
                     </div>
@@ -865,7 +944,10 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                       );
                     })
                   ) : (
-                    Array.from(fileItems.entries()).map(([filePath, items]) => (
+                    hiddenByFilter && listedFileItems.size === 0 && listedEntries.length === 0 && generalAnnotations.length === 0 ? (
+                      <p data-comment-filter-empty="" className="px-2 py-3 text-xs text-muted-foreground">No comments match this filter.</p>
+                    ) :
+                    Array.from(listedFileItems.entries()).map(([filePath, items]) => (
                       <div key={filePath}>
                         <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm px-2 py-1 text-xs font-mono text-muted-foreground truncate">
                           {filePath.split('/').pop()}

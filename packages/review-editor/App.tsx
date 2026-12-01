@@ -3726,9 +3726,10 @@ const ReviewApp: React.FC = () => {
           onRevealLine: (filePath, line, side) => revealLiveLines(filePath, line, line, side),
           links: forgeLinks,
           pendingThreadIds,
+          me: platformUser,
         }
       : null),
-    [prMetadata, prContext, myPendingForgeComments, revealLiveLines, forgeLinks, pendingThreadIds],
+    [prMetadata, prContext, myPendingForgeComments, revealLiveLines, forgeLinks, pendingThreadIds, platformUser],
   );
   const liveReview = useLiveReview({ files, annotations, dropAnnotations: prMetadata ? null : dropSentComments, restoreAnnotations: restoreTakenComments, revealLines: revealLiveLines, openTab: reviewSidebar.open, pr: livePR });
   const sidebarExtraTabs = useMemo(

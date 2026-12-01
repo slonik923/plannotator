@@ -153,3 +153,70 @@ describe.skipIf(!hasDom)('the Comments tab with the forge', () => {
     expect(host.querySelector('[data-sidebar-comment-text]')!.className).not.toContain('line-clamp-2');
   });
 });
+
+describe.skipIf(!hasDom)('filtering the Comments tab', () => {
+  const filtered: SidebarForgeComments = {
+    ...forge,
+    me: 'me',
+    threads: [
+      thread('open', 30, 'Open one'),
+      { ...thread('done', 31, 'Resolved one'), isResolved: true },
+      { ...thread('mine', 32, 'Answered'), comments: [...thread('mine', 32, 'Answered').comments, { id: 'r', author: 'me', body: 'Me too', createdAt: '2026-11-02T11:00:00Z', url: 'u' }] },
+    ],
+    pending: [],
+    entries: [
+      { kind: 'comment', id: 'g1', author: 'ann', at: '2026-11-03T09:00:00Z', body: 'General', url: 'u' },
+      { kind: 'comment', id: 'g2', author: 'ci[bot]', isBot: true, at: '2026-11-04T09:00:00Z', body: 'Bot says', url: 'u' },
+    ],
+  };
+  const threadIds = (el: HTMLElement) => [...el.querySelectorAll('[data-sidebar-forge-thread]')].map((e) => e.getAttribute('data-sidebar-forge-thread'));
+  const pick = async (el: HTMLElement, option: string) =>
+    act(async () => el.querySelector<HTMLButtonElement>(`[data-comment-filter-option="${option}"]`)!.click());
+
+  test('Open, Mine and hiding resolved threads narrow the list; the reviewer\'s own comments always stay', async () => {
+    try { localStorage.removeItem('plannotator.review.commentFilter'); } catch { /* none */ }
+    const el = await render([ann('c1')], filtered);
+    expect(threadIds(el)).toEqual(['open', 'done', 'mine']);
+    await pick(el, 'open');
+    expect(threadIds(el)).toEqual(['open', 'mine']);
+    expect(el.textContent).toContain('mine c1');
+    await pick(el, 'mine');
+    expect(threadIds(el)).toEqual(['mine']);
+    await pick(el, 'all');
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-comment-filter-resolved]')!.click());
+    expect(threadIds(el)).toEqual(['open', 'mine']);
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-comment-filter-resolved]')!.click());
+  });
+
+  test("bots' general comments fold into one line under Global comments", async () => {
+    const el = await render([], filtered);
+    const entries = () => [...el.querySelectorAll('[data-sidebar-forge-entry]')].map((e) => e.textContent ?? '');
+    expect(entries().some((t) => t.includes('ci'))).toBe(false);
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-forge-bots-toggle]')!.click());
+    expect(entries().some((t) => t.includes('ci'))).toBe(true);
+  });
+
+  test('Pending lists only what waits in the pending review, and Open leaves out general comments', async () => {
+    try { localStorage.removeItem('plannotator.review.commentFilter'); } catch { /* no storage */ }
+    const resolved = { ...thread('t4', 50, 'Done already'), isResolved: true };
+    const answered = { ...thread('t5', 60, 'Asked me'), comments: [...thread('t5', 60, 'Asked me').comments, { id: 't5r', author: 'Me', body: 'Answered', createdAt: '2026-11-04T10:00:00Z', url: 'u' }] };
+    const el = await render([ann('c1')], { ...forge, threads: [...forge.threads, resolved, answered], me: 'me' });
+    const ids = () => [...el.querySelectorAll('[data-sidebar-forge-thread]')].map((e) => e.getAttribute('data-sidebar-forge-thread'));
+    const pick = async (id: string) => act(async () => el.querySelector<HTMLButtonElement>(`[data-comment-filter-option="${id}"]`)!.click());
+    expect(ids()).toContain('t4');
+    await pick('open');
+    expect(ids()).not.toContain('t4');
+    expect(el.textContent).toContain('mine c1');
+    // General comments cannot be resolved: Open leaves them out.
+    expect(el.querySelector('[data-sidebar-forge-entry]')).toBeNull();
+    await pick('mine');
+    expect(ids()).toEqual(expect.arrayContaining(['t2', 't5']));
+    expect(ids()).not.toContain('t1');
+    await pick('pending');
+    expect(ids()).toEqual(['t2']);
+    await pick('all');
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-comment-filter-resolved]')!.click());
+    expect(ids()).not.toContain('t4');
+    expect(ids()).toContain('t1');
+  });
+});

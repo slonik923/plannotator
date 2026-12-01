@@ -171,6 +171,11 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    */
   renderSectionFooter?: (index: number) => React.ReactNode | null;
   /**
+   * A small mark a host adds beside a chapter's +/− counts, folded or open (the review app: the chapter's unresolved
+   * comments on the pull request). Called with the card's index; answering null (or absent) adds nothing.
+   */
+  renderSectionBadge?: (index: number) => React.ReactNode | null;
+  /**
    * A section card's file column when the chapter has no files in the diff (a
    * guide written before the change exists, whose steps plan files). Called with the card's index; answering null (or
    * absent) shows the usual "No chapter files in the current diff".
