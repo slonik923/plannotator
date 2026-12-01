@@ -3,6 +3,7 @@
  * (PR descriptions, PR comments, commit messages). No annotation
  * infrastructure — the full document surface is Viewer/BlockRenderer.
  */
+import { emojifyMarkdown } from '../utils/emojiShortcodes';
 import React, { useMemo, useRef, useLayoutEffect } from 'react';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import type { Block } from '@plannotator/ui/types';
@@ -97,7 +98,8 @@ export function MarkdownBody({ markdown, textClassName = 'text-xs', authenticate
   forgejoPR?: PRMetadata | null;
 }) {
   const forgejo = useMemo(() => forgejoImageHandling(forgejoPR), [forgejoPR]);
-  const blocks = useMemo(() => parseMarkdownToBlocks(forgejo ? forgejo.prepare(markdown) : markdown), [markdown, forgejo]);
+  // GitHub's emoji shortcodes (`:warning:`) drawn as emoji, as on the forge; code is left as written.
+  const blocks = useMemo(() => parseMarkdownToBlocks(emojifyMarkdown(forgejo ? forgejo.prepare(markdown) : markdown)), [markdown, forgejo]);
   const imageSrc: ImageSrc = forgejo ? forgejo.src : authenticatedImages ? prImageSrc : undefined;
 
   const body = (
