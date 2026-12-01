@@ -4,7 +4,7 @@
  * infrastructure — the full document surface is Viewer/BlockRenderer.
  */
 import { emojifyMarkdown } from '../utils/emojiShortcodes';
-import React, { useMemo, useRef, useLayoutEffect } from 'react';
+import React, { createContext, useContext, useMemo, useRef, useLayoutEffect } from 'react';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import type { Block } from '@plannotator/ui/types';
 import { MAX_QUOTE_DEPTH, isProseQuote, parseQuoteBody } from '@plannotator/ui/components/blocks/BlockquoteBlock';
@@ -19,6 +19,31 @@ import { forgejoImageHandling, prImageSrc, prImageSrcset } from '../utils/prImag
 type ImageSrc = ((src: string) => string) | undefined;
 import { PRMediaScope, PR_MEDIA_SKIP_ATTR } from './PRMediaScope';
 import { OpenInArtifactsButton } from './OpenInArtifactsButton';
+import { HighlightedCode } from './HighlightedCode';
+import { SuggestionBlock } from './SuggestionBlock';
+
+/**
+ * Where a comment's code sits, for its fenced blocks: a ```suggestion block is drawn as the change it proposes to
+ * `original` (the lines the comment is on), highlighted for `filePath`'s language.
+ */
+export interface MarkdownCodeContext {
+  filePath?: string;
+  original?: string;
+}
+const CodeContext = createContext<MarkdownCodeContext>({});
+
+/** A fenced block: highlighted by its fence's language (never guessed), or a forge suggestion as a small diff. */
+function FenceBlock({ block }: { block: Block }) {
+  const { filePath, original } = useContext(CodeContext);
+  if (block.language === 'suggestion') {
+    return <SuggestionBlock compact code={block.content.replace(/\n$/, '')} originalCode={original} filePath={filePath} />;
+  }
+  return (
+    <pre data-md-code={block.language ?? ''} className="bg-muted/50 rounded-md p-2 text-xs font-mono overflow-x-auto whitespace-pre-wrap">
+      <HighlightedCode code={block.content} language={block.language || undefined} />
+    </pre>
+  );
+}
 
 function renderInlineMarkdown(content: string, imageSrc: ImageSrc) {
   return renderInline(content, { resolveImageSrc: imageSrc });
@@ -89,8 +114,10 @@ function parseLoneVideoLink(content: string): { url: string; label: string } | n
 }
 
 /** Render a simplified block-level markdown view (no annotation infrastructure). */
-export function MarkdownBody({ markdown, textClassName = 'text-xs', authenticatedImages = false, prMedia = false, forgejoPR = null }: {
+export function MarkdownBody({ markdown, textClassName = 'text-xs', authenticatedImages = false, prMedia = false, forgejoPR = null, code }: {
   markdown: string;
+  /** The code a comment is on, for its ```suggestion blocks. */
+  code?: MarkdownCodeContext;
   textClassName?: string;
   authenticatedImages?: boolean;
   prMedia?: boolean;
@@ -107,7 +134,8 @@ export function MarkdownBody({ markdown, textClassName = 'text-xs', authenticate
       {renderBlocks(blocks, imageSrc)}
     </div>
   );
-  return prMedia ? <PRMediaScope>{body}</PRMediaScope> : body;
+  const scoped = prMedia ? <PRMediaScope>{body}</PRMediaScope> : body;
+  return code ? <CodeContext.Provider value={code}>{scoped}</CodeContext.Provider> : scoped;
 }
 
 /** A quote holding more than paragraphs (a code fence, a list, a nested
@@ -138,11 +166,7 @@ function renderBlocks(blocks: Block[], imageSrc: ImageSrc, depth = 0): React.Rea
         );
       }
       case 'code':
-        return (
-          <pre key={block.id} className="bg-muted/50 rounded-md p-2 text-xs font-mono overflow-x-auto whitespace-pre-wrap">
-            <code>{block.content}</code>
-          </pre>
-        );
+        return <FenceBlock key={block.id} block={block} />;
       case 'list-item':
         return (
           <div key={block.id} className="flex gap-1.5" style={{ paddingLeft: (block.level ?? 0) * 12 }}>

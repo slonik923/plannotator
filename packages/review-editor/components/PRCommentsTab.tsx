@@ -3,6 +3,7 @@ import { Reactions } from './Reactions';
 import { PanelEmptyState } from './PanelEmptyState';
 import { getPlatformLabel, type Platform, type PRContext, type PRComment, type PRMetadata, type PRReview, type PRReviewThread } from '@plannotator/shared/pr-types';
 import { MarkdownBody } from './MarkdownBody';
+import { threadCodeContext } from '../utils/threadCode';
 import { CopyButton } from './CopyButton';
 import { DiffHunkPreview } from './DiffHunkPreview';
 import { focusCommentHunk } from '../utils/commentHunkFocus';
@@ -681,7 +682,7 @@ function ThreadCard({ thread, isSelected, isCollapsed, onSelect, onToggleCollaps
           {first.body && (
             <div className={`relative mt-2 ${isDimmed && !isExpanded ? 'max-h-16 overflow-hidden' : ''}`}>
               <div className={`leading-relaxed review-comment-markdown ${isDimmed && !isExpanded ? 'text-muted-foreground' : 'text-foreground/85'}`}>
-                <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={forgejoPR} markdown={first.body} textClassName="text-[13px]" />
+                <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={forgejoPR} markdown={first.body} code={threadCodeContext(thread)} textClassName="text-[13px]" />
                 <Reactions reactions={first.reactions} className="mt-1.5" />
               </div>
               {isDimmed && !isExpanded && (
@@ -714,7 +715,7 @@ function ThreadCard({ thread, isSelected, isCollapsed, onSelect, onToggleCollaps
                     <span className="text-xs text-muted-foreground">{formatRelativeTime(reply.createdAt)}</span>
                   </div>
                   <div className="pl-6 leading-relaxed review-comment-markdown text-foreground/85">
-                    <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={forgejoPR} markdown={reply.body} textClassName="text-[13px]" />
+                    <MarkdownBody prMedia authenticatedImages={authenticatedImages} forgejoPR={forgejoPR} markdown={reply.body} code={threadCodeContext(thread)} textClassName="text-[13px]" />
                     <Reactions reactions={reply.reactions} className="mt-1" />
                   </div>
                 </div>
