@@ -2,7 +2,7 @@ import React from 'react';
 import { ClampedCommentBody } from './ClampedCommentBody';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { NoteKindDot, noteKindColor } from '@plannotator/ui/components/NoteKindBadge';
-import { NOTE_STATUS_LABEL, noteKindLabel, type NoteStatus } from '@plannotator/ui/utils/noteAnnotations';
+import { NOTE_WORDING_LABEL, noteKindLabel, noteStatusLabel, type NoteStatus, type NoteWording } from '@plannotator/ui/utils/noteAnnotations';
 
 function firstLine(text: string | undefined): string {
   return (text ?? '').trim().split('\n', 1)[0] ?? '';
@@ -22,13 +22,23 @@ export const CommentFromNoteMeta: React.FC<{
   fromNote?: { kind?: string; text: string };
   forClaude?: string;
   waiting: boolean;
+  /** Who worded the comment (noteWording): shown beside where it came from. */
+  wording?: NoteWording | null;
+  /** Where the comment stands on the forge. */
+  forgeState?: 'pending' | 'posted';
   /** Ask the session's agent for this comment's wording now, the review staying open (absent: no live channel). */
   onAskClaude?: () => void;
-}> = ({ fromNote, forClaude, waiting, onAskClaude }) => {
-  if (!fromNote) return null;
+}> = ({ fromNote, forClaude, waiting, onAskClaude, wording, forgeState }) => {
+  if (!fromNote && !forgeState) return null;
   return (
     <div className="mb-1 flex flex-col gap-0.5" data-comment-from-note="">
-      <NoteOrigin kind={fromNote.kind} />
+      {(fromNote || forgeState) && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          {fromNote && <NoteOrigin kind={fromNote.kind} />}
+          {fromNote && wording && <span data-comment-wording={wording} className="text-xs text-muted-foreground">· {NOTE_WORDING_LABEL[wording]}</span>}
+          {forgeState && <ForgeStateChip state={forgeState} />}
+        </div>
+      )}
       {forClaude && (
         <div data-for-claude="" className="text-xs text-muted-foreground">
           <span className="font-medium">For Claude:</span> {forClaude}
@@ -73,15 +83,18 @@ export const HiddenNoteMarker: React.FC<{ id: string; kind?: string; text?: stri
 export const NoteStatusChip: React.FC<{ status: NoteStatus; onReveal?: (id: string) => void }> = ({ status, onReveal }) => (
   <button
     type="button"
-    data-note-status={status.state}
-    disabled={!onReveal}
+    data-note-status={status.onForge ?? status.state}
+    disabled={!onReveal || status.commentId.startsWith('forge:')}
     title="Go to the comment"
     onClick={(e) => { e.stopPropagation(); onReveal?.(status.commentId); }}
     className={`flex-none rounded-full border px-1.5 py-px text-[10px] font-medium leading-tight ${
-      status.state === 'waiting' ? 'border-dashed border-border text-muted-foreground' : status.state === 'posted' ? 'border-success/40 text-success' : 'border-primary/40 text-primary'
+      status.state === 'waiting' ? 'border-dashed border-border text-muted-foreground'
+        : status.state === 'posted' || status.onForge === 'posted' ? 'border-success/40 text-success'
+          : status.onForge === 'pending' ? 'border-warning/60 text-warning'
+            : 'border-primary/40 text-primary'
     } enabled:hover:bg-muted`}
   >
-    {NOTE_STATUS_LABEL[status.state]}
+    {noteStatusLabel(status)}
   </button>
 );
 
@@ -191,4 +204,14 @@ export const CompactNoteRow: React.FC<{
     </div>
     <NoteRowActions onComment={onComment} onHide={onHide} selected={selected} />
   </div>
+);
+
+/** Where a comment stands on the forge: "Pending on GitHub" (only its author sees it there) or "Posted". */
+export const ForgeStateChip: React.FC<{ state: 'pending' | 'posted'; forge?: string }> = ({ state, forge = 'GitHub' }) => (
+  <span
+    data-forge-state={state}
+    className={`flex-none rounded-full border px-1.5 py-px text-[10px] font-medium leading-tight ${state === 'posted' ? 'border-success/40 text-success' : 'border-warning/60 text-warning'}`}
+  >
+    {state === 'posted' ? 'Posted' : `Pending on ${forge}`}
+  </span>
 );

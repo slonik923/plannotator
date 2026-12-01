@@ -5,7 +5,7 @@ import { paintAuthorColors } from '@plannotator/ui/utils/authorColorContrast';
 import { ImageThumbnail } from '@plannotator/ui/components/ImageThumbnail';
 import { CommentMeta } from './CommentMeta';
 import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
-import { isAwaitingWording } from '@plannotator/ui/utils/noteAnnotations';
+import { isAwaitingWording, noteWording } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
 import { TextLinkOriginProvider } from './TextLinks';
 import { CommentFromNoteMeta, CompactNoteRow, HiddenNoteMarker, NoteCardActions } from './NoteParts';
@@ -173,7 +173,7 @@ export const FileCommentCard: React.FC<{
         />
       )}
       </div>
-      <CommentFromNoteMeta fromNote={comment.fromNote} forClaude={comment.forClaude} waiting={waiting} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(comment.id) : undefined} />
+      <CommentFromNoteMeta fromNote={comment.fromNote} forClaude={comment.forClaude} waiting={waiting} wording={noteWording(comment)} forgeState={comment.forgeState} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(comment.id) : undefined} />
 
       {/* Made in the rendered Markdown preview: the text it is about. */}
       {comment.markdownPreview && !collapsed && (

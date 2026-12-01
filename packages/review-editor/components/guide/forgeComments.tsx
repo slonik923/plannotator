@@ -7,6 +7,21 @@ import { ClampedCommentBody } from '../ClampedCommentBody';
 import { proxiesGitHubImages } from '../../utils/prImage';
 import type { HostLineNote } from '../hostLineNotes';
 import { prThreadPlace } from '../../live/PRThreadCard';
+import type { ForgeThreadOrigin } from '../../utils/forgeLinks';
+import { NoteOrigin, ForgeStateChip } from '../NoteParts';
+import { NOTE_WORDING_LABEL } from '@plannotator/ui/utils/noteAnnotations';
+
+/** A thread that is the reviewer's own comment: the note it came from, who worded it, and where it stands. */
+export function ThreadOriginLine({ origin, forge }: { origin?: ForgeThreadOrigin; forge: string }) {
+  if (!origin) return null;
+  return (
+    <span data-forge-thread-origin="" className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      {origin.fromNote && <NoteOrigin kind={origin.kind} />}
+      {origin.fromNote && origin.wording && <span className="text-xs text-muted-foreground">· {NOTE_WORDING_LABEL[origin.wording]}</span>}
+      <ForgeStateChip state={origin.pending ? 'pending' : 'posted'} forge={forge} />
+    </span>
+  );
+}
 
 /**
  * Comments already on the pull request, read only, inside a guided review: each review thread on its line in the
@@ -62,7 +77,7 @@ export function OpenOnForge({ url, forge, className = '' }: { url?: string; forg
 }
 
 /** One review thread from the forge, on its line: who said what, replies under it, read only. A resolved one starts folded. */
-export function ForgeThreadCard({ thread, forge, pr }: { thread: PRReviewThread; forge: string; pr: PRMetadata | null }) {
+export function ForgeThreadCard({ thread, forge, pr, origin }: { thread: PRReviewThread; forge: string; pr: PRMetadata | null; origin?: ForgeThreadOrigin }) {
   const [open, setOpen] = useState(!thread.isResolved);
   const shown = thread.comments.filter((c) => !c.isMinimized);
   const first = shown[0] ?? thread.comments[0];
@@ -89,6 +104,11 @@ export function ForgeThreadCard({ thread, forge, pr }: { thread: PRReviewThread;
         )}
         <OpenOnForge url={first.url} forge={forge} />
       </div>
+      {origin && (
+        <div className="px-3 pb-1.5">
+          <ThreadOriginLine origin={origin} forge={forge} />
+        </div>
+      )}
       {open && (
         <div className="divide-y divide-border border-t border-border">
           {shown.map((comment) => (
@@ -112,17 +132,23 @@ export function ForgeThreadCard({ thread, forge, pr }: { thread: PRReviewThread;
 }
 
 /** The forge's review threads as notes drawn under their lines in a guide's code. Threads with no line are left to the chapter list. */
-export function forgeThreadLineNotes(threads: readonly PRReviewThread[] | null | undefined, forge: string, pr: PRMetadata | null): HostLineNote[] {
+export function forgeThreadLineNotes(
+  threads: readonly PRReviewThread[] | null | undefined,
+  forge: string,
+  pr: PRMetadata | null,
+  originOf?: (thread: PRReviewThread) => ForgeThreadOrigin | undefined,
+): HostLineNote[] {
   return (threads ?? []).flatMap((thread) => {
     const place = prThreadPlace(thread);
     if (!place) return [];
+    const origin = originOf?.(thread);
     return [{
       id: `forge:${thread.id}`,
       filePath: thread.path,
       line: place.line,
       side: place.side,
-      key: JSON.stringify([thread.comments.map((c) => [c.id, c.body.length, c.reactions?.length ?? 0]), thread.isResolved, thread.isOutdated]),
-      render: () => <ForgeThreadCard thread={thread} forge={forge} pr={pr} />,
+      key: JSON.stringify([thread.comments.map((c) => [c.id, c.body.length, c.reactions?.length ?? 0]), thread.isResolved, thread.isOutdated, origin ?? null]),
+      render: () => <ForgeThreadCard thread={thread} forge={forge} pr={pr} origin={origin} />,
     }];
   });
 }
@@ -285,25 +311,62 @@ function SidebarBadge({ children, tone = 'muted' }: { children: React.ReactNode;
 }
 
 /** A review thread from the forge in the sidebar: who, where, the first words; a click shows its line, the link opens it on the forge. */
-export function ForgeSidebarThread({ thread, forge, pending = false, onReveal }: { thread: PRReviewThread; forge: string; pending?: boolean; onReveal?: (thread: PRReviewThread) => void }) {
-  const first = thread.comments.find((c) => !c.isMinimized) ?? thread.comments[0];
+export function ForgeSidebarThread({
+  thread,
+  forge,
+  pending = false,
+  origin,
+  onReveal,
+}: {
+  thread: PRReviewThread;
+  forge: string;
+  pending?: boolean;
+  origin?: ForgeThreadOrigin;
+  onReveal?: (thread: PRReviewThread) => void;
+}) {
+  const [repliesOpen, setRepliesOpen] = useState(false);
+  const shown = thread.comments.filter((c) => !c.isMinimized);
+  const first = shown[0] ?? thread.comments[0];
   if (!first) return null;
+  const replies = shown.slice(1);
   const place = prThreadPlace(thread);
   return (
     <div data-sidebar-forge-thread={thread.id} className={`${sidebarCard} ${thread.isResolved ? 'opacity-60' : ''}`}>
       <button type="button" onClick={() => onReveal?.(thread)} className="block w-full text-left">
         <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
-          {pending ? <SidebarBadge tone="pending">Pending on {forge}</SidebarBadge> : <SidebarBadge>{forge}</SidebarBadge>}
+          {pending && !origin ? <SidebarBadge tone="pending">Pending on {forge}</SidebarBadge> : <SidebarBadge>{forge}</SidebarBadge>}
           {place && <span className="font-mono">L{place.line}</span>}
           <span className="min-w-0 truncate font-medium text-foreground">{first.author}</span>
           {thread.isResolved && <span>· resolved</span>}
           {thread.isOutdated && <span>· outdated</span>}
           <span className="ml-auto flex-none">{day(first.createdAt)}</span>
         </span>
+        {origin && <span className="mb-1 block"><ThreadOriginLine origin={origin} forge={forge} /></span>}
         <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{firstLine(first.body)}</span>
-        {thread.comments.length > 1 && <span className="mt-0.5 block text-muted-foreground">{thread.comments.length - 1} repl{thread.comments.length === 2 ? 'y' : 'ies'}</span>}
       </button>
-      <OpenOnForge url={first.url} forge={forge} className="absolute bottom-1 right-1 bg-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" />
+      {replies.length > 0 && (
+        <button
+          type="button"
+          data-forge-replies-toggle=""
+          aria-expanded={repliesOpen}
+          onClick={() => setRepliesOpen((o) => !o)}
+          className="mt-1 text-[11px] text-muted-foreground hover:text-foreground"
+        >
+          {repliesOpen ? 'Hide replies' : `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}`}
+        </button>
+      )}
+      {repliesOpen && (
+        <ul data-forge-replies="" className="mt-1 flex flex-col gap-1.5 border-l border-border pl-2">
+          {replies.map((reply) => (
+            <li key={reply.id} className="text-[12px] leading-snug">
+              <span className="mr-1 font-medium text-foreground">{reply.author}</span>
+              <span className="mr-1 text-muted-foreground">{day(reply.createdAt)}</span>
+              <span className="line-clamp-3 text-foreground/90">{firstLine(reply.body)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <OpenOnForge url={first.url} forge={forge} className="absolute right-1 top-1 bg-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" />
     </div>
   );
 }
