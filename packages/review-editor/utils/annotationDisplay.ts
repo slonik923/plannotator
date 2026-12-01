@@ -60,6 +60,7 @@ export function lineAnnotationMetadata(ann: CodeAnnotation): DiffAnnotationMetad
     ...(ann.lineEnd > 0 ? { line: ann.lineEnd } : {}),
     ...(ann.forClaude ? { forClaude: ann.forClaude } : {}),
     ...(ann.postedAt ? { postedAt: ann.postedAt } : {}),
+    ...(ann.forgeState ? { forgeState: ann.forgeState } : {}),
     copyText: ann.text ? commentCopyText(ann) : undefined,
   };
 }

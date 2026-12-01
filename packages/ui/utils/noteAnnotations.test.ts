@@ -56,17 +56,17 @@ describe('a note\'s status from the comment made of it', () => {
 
   test('a comment linked by fromNote: In review, or Waiting for Claude while it has a note for Claude', () => {
     const fromNote = { id: 'n', kind: 'risk', text: 'x' };
-    expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.' })]).get('n')).toEqual({ state: 'in-review', commentId: 'c' });
+    expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.' })]).get('n')).toEqual({ state: 'in-review', commentId: 'c', wording: 'you' });
     expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.', forClaude: 'Shorter' })]).get('n')).toEqual({ state: 'waiting', commentId: 'c' });
   });
 
   test('a comment that went out in a posted review makes the note Posted', () => {
     const fromNote = { id: 'n', kind: 'risk', text: 'x' };
-    expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.', postedAt: 5 })]).get('n')).toEqual({ state: 'posted', commentId: 'c' });
+    expect(noteStatuses([note, comment({ fromNote, text: 'Lock it.', postedAt: 5 })]).get('n')).toEqual({ state: 'posted', commentId: 'c', wording: 'you' });
   });
 
   test('a plain comment on the same file, lines and side with the same text counts too', () => {
-    expect(noteStatuses([note, comment({ text: 'Races with the cache.' })]).get('n')).toEqual({ state: 'in-review', commentId: 'c' });
+    expect(noteStatuses([note, comment({ text: 'Races with the cache.' })]).get('n')).toEqual({ state: 'in-review', commentId: 'c', wording: 'as-note' });
   });
 
   test('other text, another line or another side is no match', () => {

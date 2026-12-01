@@ -338,6 +338,8 @@ export interface ReviewState {
   callFlowInstall: CallFlowInstallController;
   /** The "Call tree" entries drawn on hunks (empty unless Call flow has a tree for them). Optional: other hosts draw none. */
   callTreeHunkNotes?: readonly HostLineNote[];
+  /** The forge's review threads on their lines, each saying what of the reviewer's it came from (a guided review draws these). */
+  forgeThreadNotes?: readonly HostLineNote[];
   /** The tree a hunk's "Call tree" entry opened, shown by the Call flow tab; bumps `token` per open. */
   callTreeRequest?: CallTreeRequest | null;
   /** Open a Call tree row's line: the diff when the line is in it, else the file's whole-file view. */

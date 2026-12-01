@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { CodeAnnotation } from '@plannotator/ui/types';
 import type { PRReviewThread } from '@plannotator/shared/pr-types';
 import { ReviewSidebar, type SidebarForgeComments } from './ReviewSidebar';
+import { linkForgeComments } from '../utils/forgeLinks';
 
 const hasDom = typeof document !== 'undefined';
 let root: Root | null = null;
@@ -78,5 +79,31 @@ describe.skipIf(!hasDom)('the Comments tab with the forge', () => {
     const link = entry.querySelector<HTMLAnchorElement>('a[data-forge-open]')!;
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('href')).toBe('https://github.com/o/r/pull/7#pullrequestreview-1');
+  });
+
+  test('one idea, one item: a posted comment is listed as its thread, which says where it came from, with its replies on demand', async () => {
+    const posted = ann('c9', { lineStart: 30, lineEnd: 30, text: 'Their remark', postedAt: 5, fromNote: { id: 'n1', kind: 'risk', text: 'Their remark' } });
+    const replied: typeof forge.threads[number] = {
+      ...forge.threads[0]!,
+      comments: [...forge.threads[0]!.comments, { id: 'r1', author: 'bob', body: 'Fixed in **abc**.', createdAt: '2026-11-03T10:00:00Z', url: 'https://github.com/o/r/pull/7#r1' }],
+    };
+    const threads = [replied, ...forge.threads.slice(1)];
+    const withLinks: SidebarForgeComments = { ...forge, threads, links: linkForgeComments([posted], threads, forge.pending) };
+    const el = await render([posted], withLinks);
+    expect(el.textContent).not.toContain('mine c9');
+    const card = el.querySelector('[data-sidebar-forge-thread="t1"]')!;
+    expect(card.querySelector('[data-forge-thread-origin]')!.textContent).toContain('From Risk');
+    expect(card.querySelector('[data-forge-state="posted"]')).not.toBeNull();
+    expect(card.querySelector('[data-forge-replies]')).toBeNull();
+    await act(async () => card.querySelector<HTMLButtonElement>('[data-forge-replies-toggle]')!.click());
+    expect(card.querySelector('[data-forge-replies]')!.textContent).toContain('Fixed in abc.');
+  });
+
+  test('a comment of the reviewer that sits in their pending review on the forge is one item, marked pending', async () => {
+    const local = ann('c7', { lineStart: 40, lineEnd: 40, text: 'Pending, not in a thread yet' });
+    const el = await render([local], { ...forge, links: linkForgeComments([local], forge.threads, forge.pending) });
+    expect(el.querySelectorAll('[data-sidebar-forge-pending]')).toHaveLength(0);
+    expect(el.textContent).toContain('mine c7'.replace('mine c7', 'Pending, not in a thread yet'));
+    expect(el.querySelector('[data-forge-state="pending"]')).not.toBeNull();
   });
 });

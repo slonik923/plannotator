@@ -178,7 +178,8 @@ import {
   type CompactReviewDestination,
 } from './components/ReviewHeaderMenu';
 import { ReviewSidebar, type SidebarForgeComments } from './components/ReviewSidebar';
-import { discussionEntries, type PendingForgeComment } from './components/guide/forgeComments';
+import { discussionEntries, forgeThreadLineNotes, isPendingThread, type PendingForgeComment } from './components/guide/forgeComments';
+import { forgeStateOf, linkForgeComments, NO_FORGE_LINKS, threadOrigin, withForgeStates } from './utils/forgeLinks';
 import type { ReviewSidebarTab } from './components/ReviewSidebar';
 import { useSidebar } from '@plannotator/ui/hooks/useSidebar';
 import { useViewportEnvironment } from '@plannotator/ui/hooks/useViewportEnvironment';
@@ -1192,6 +1193,26 @@ const ReviewApp: React.FC = () => {
 
   // PR context (lifted from sidebar so center dock PR panels can access it)
   const { prContext, isLoading: isPRContextLoading, error: prContextError, fetchContext: fetchPRContext } = usePRContext(prMetadata ?? null);
+  // The right panel's Comments: the pull request's own comments beside the reviewer's, read only, and the reviewer's
+  // pending comments on the forge (GitHub shows a pending review only to its author). Read when the PR opens and again
+  // whenever its context is read.
+  const [myPendingForgeComments, setMyPendingForgeComments] = useState<PendingForgeComment[]>([]);
+  useEffect(() => {
+    if (prMetadata?.platform !== 'github' || !prMetadata.url) {
+      setMyPendingForgeComments([]);
+      return;
+    }
+    let alive = true;
+    fetch(`/api/pr-pending-review?url=${encodeURIComponent(prMetadata.url)}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then((data: { pending?: { comments?: PendingForgeComment[] } | null } | null) => {
+        if (alive) setMyPendingForgeComments(data?.pending?.comments ?? []);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [prMetadata, prContext]);
   const prArtifacts = useMemo(
     () => buildPRArtifacts(prMetadata ?? null, prContext),
     [prMetadata, prContext],
@@ -1558,15 +1579,40 @@ const ReviewApp: React.FC = () => {
     [hiddenGroups, hiddenNoteIds, shownNoteIds],
   );
   // A comment made from a note is drawn right after that note on its line.
+  // One idea, one item: a note the reviewer made a comment of, the comment, the comment pending in their review on the
+  // forge, the thread it became there. Which of these are one (forgeLinks); each view draws the furthest along.
+  const forgeThreads = prContext?.reviewThreads;
+  const pendingThreadIds = useMemo(
+    () => new Set((forgeThreads ?? []).filter(t => isPendingThread(t, myPendingForgeComments)).map(t => t.id)),
+    [forgeThreads, myPendingForgeComments],
+  );
+  const forgeLinks = useMemo(
+    () => (prMetadata ? linkForgeComments(allAnnotations, forgeThreads, myPendingForgeComments) : NO_FORGE_LINKS),
+    [prMetadata, allAnnotations, forgeThreads, myPendingForgeComments],
+  );
+  // Each note's status ("In review", "Pending on GitHub · rephrased by Claude") from the comment made of it.
+  const noteStatusById = useMemo(
+    () => withForgeStates(noteStatuses(allAnnotations), forgeLinks, pendingThreadIds),
+    [allAnnotations, forgeLinks, pendingThreadIds],
+  );
   const diffAnnotations = useMemo(
     () => orderCommentsAfterNotes(
-      // Every note, hidden or not: a hidden one (by itself or by its group) is drawn as its gutter dot.
-      markHiddenNotes(allAnnotations.filter(onDiffTarget), noteVisibility),
+      // Every note, hidden or not: a hidden one (by itself or by its group) is drawn as its gutter dot. A note the
+      // reviewer made a comment of gives way to that comment (which says where it came from); a comment that is a
+      // thread on the forge gives way to that thread (drawn as a host note, with its replies).
+      markHiddenNotes(
+        allAnnotations
+          .filter(onDiffTarget)
+          .filter(a => !(isNoteAnnotation(a) && noteStatusById.has(a.id)) && !forgeLinks.threadByComment.has(a.id))
+          .map(a => {
+            const forgeState = isNoteAnnotation(a) ? undefined : forgeStateOf(a.id, forgeLinks, pendingThreadIds);
+            return forgeState ? { ...a, forgeState } : a;
+          }),
+        noteVisibility,
+      ),
     ),
-    [allAnnotations, onDiffTarget, noteVisibility],
+    [allAnnotations, onDiffTarget, noteVisibility, noteStatusById, forgeLinks, pendingThreadIds],
   );
-  // Each note's status ("In review", "Waiting for Claude") from the comments made of it.
-  const noteStatusById = useMemo(() => noteStatuses(allAnnotations), [allAnnotations]);
   // Every note on the diff, whatever the group switches say: the guide's
   // chapter lists count a hidden group and offer to show it.
   const diffNotes = useMemo(
@@ -3656,26 +3702,6 @@ const ReviewApp: React.FC = () => {
   }, [handleScrollToAILines]);
   const dropSentComments = useCallback((ids: readonly string[]) => ids.forEach((id) => handleDeleteAnnotation(id)), [handleDeleteAnnotation]);
   const restoreTakenComments = useCallback((back: CodeAnnotation[]) => setAnnotations((current) => [...current, ...back.filter((c) => !current.some((a) => a.id === c.id))]), []);
-  // The right panel's Comments: the pull request's own comments beside the reviewer's, read only, and the reviewer's
-  // pending comments on the forge (GitHub shows a pending review only to its author). Read when the PR opens and again
-  // whenever its context is read.
-  const [myPendingForgeComments, setMyPendingForgeComments] = useState<PendingForgeComment[]>([]);
-  useEffect(() => {
-    if (prMetadata?.platform !== 'github' || !prMetadata.url) {
-      setMyPendingForgeComments([]);
-      return;
-    }
-    let alive = true;
-    fetch(`/api/pr-pending-review?url=${encodeURIComponent(prMetadata.url)}`)
-      .then(res => (res.ok ? res.json() : null))
-      .then((data: { pending?: { comments?: PendingForgeComment[] } | null } | null) => {
-        if (alive) setMyPendingForgeComments(data?.pending?.comments ?? []);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [prMetadata, prContext]);
   useEffect(() => {
     if (reviewSidebar.isOpen && prMetadata && !prContext && !isPRContextLoading) fetchPRContext();
     // Once per opening: a failed read is retried from the PR panel, not in a loop here.
@@ -3690,16 +3716,28 @@ const ReviewApp: React.FC = () => {
           entries: discussionEntries(prContext),
           pending: myPendingForgeComments,
           onRevealLine: (filePath, line, side) => revealLiveLines(filePath, line, line, side),
+          links: forgeLinks,
+          pendingThreadIds,
         }
       : null),
-    [prMetadata, prContext, myPendingForgeComments, revealLiveLines],
+    [prMetadata, prContext, myPendingForgeComments, revealLiveLines, forgeLinks, pendingThreadIds],
   );
   const liveReview = useLiveReview({ files, annotations, dropAnnotations: prMetadata ? null : dropSentComments, restoreAnnotations: restoreTakenComments, revealLines: revealLiveLines, openTab: reviewSidebar.open, pr: livePR });
   const sidebarExtraTabs = useMemo(
     () => [...(liveReview.tab ? [liveReview.tab] : []), ...(referencesTab ? [referencesTab] : [])],
     [liveReview.tab, referencesTab],
   );
-  const hostNotes = useMemo(() => (liveReview.notes.length > 0 ? [...callTreeHunkNotes, ...liveReview.notes] : callTreeHunkNotes), [callTreeHunkNotes, liveReview.notes]);
+  // The forge's threads on their lines, in the code view and the guide alike (the live review draws its own when on).
+  const forgeThreadNotes = useMemo(
+    () => (prMetadata
+      ? forgeThreadLineNotes(forgeThreads, getPlatformLabel(prMetadata), prMetadata, (t) => threadOrigin(t, forgeLinks, pendingThreadIds))
+      : []),
+    [prMetadata, forgeThreads, forgeLinks, pendingThreadIds],
+  );
+  const hostNotes = useMemo(() => {
+    const liveDrawsForge = liveReview.notes.some(n => n.id.startsWith('pr:'));
+    return [...callTreeHunkNotes, ...liveReview.notes, ...(liveDrawsForge ? [] : forgeThreadNotes)];
+  }, [callTreeHunkNotes, liveReview.notes, forgeThreadNotes]);
 
   // Handle identity change - update author on existing annotations
   const handleIdentityChange = useCallback((oldIdentity: string, newIdentity: string) => {
@@ -5245,6 +5283,7 @@ const ReviewApp: React.FC = () => {
     openCallFlowPanel,
     callFlowInstall,
     callTreeHunkNotes: hostNotes,
+    forgeThreadNotes,
     callTreeRequest,
     openCallTreeNode,
     returnFromCallTree,

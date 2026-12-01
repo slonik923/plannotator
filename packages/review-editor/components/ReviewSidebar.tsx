@@ -7,7 +7,8 @@ import { DecisionNoteField } from '@plannotator/ui/components/DecisionControl';
 import { useDismissablePopover } from '@plannotator/ui/hooks/useDismissablePopover';
 import { CommentMeta } from './CommentMeta';
 import { NoteKindBadge } from '@plannotator/ui/components/NoteKindBadge';
-import { isAwaitingWording, isNoteAnnotation } from '@plannotator/ui/utils/noteAnnotations';
+import { isAwaitingWording, isNoteAnnotation, noteWording } from '@plannotator/ui/utils/noteAnnotations';
+import { forgeStateOf, threadOrigin, type ForgeLinks } from '../utils/forgeLinks';
 import { useNoteActions } from './noteActions';
 import { CommentFromNoteMeta, NoteStatusChip } from './NoteParts';
 import { TextLinkOriginProvider } from './TextLinks';
@@ -55,6 +56,10 @@ export interface SidebarForgeComments {
   entries: readonly DiscussionEntry[];
   pending: readonly PendingForgeComment[];
   onRevealLine?: (filePath: string, line: number, side: 'old' | 'new') => void;
+  /** Which of the reviewer's comments are a forge thread or a pending comment there: each idea is listed once. */
+  links?: ForgeLinks;
+  /** Forge threads that are the reviewer's own pending comments. */
+  pendingThreadIds?: ReadonlySet<string>;
 }
 
 type FileItem =
@@ -368,7 +373,10 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   // of the reviewer's pending comments, and its general comments and review summaries, newest first.
   const forgeThreads = forge?.threads ?? NO_THREADS;
   const forgePending = forge?.pending ?? NO_PENDING;
-  const forgeExtraPending = React.useMemo(() => pendingNotInThreads(forgePending, forgeThreads), [forgePending, forgeThreads]);
+  const forgeExtraPending = React.useMemo(
+    () => pendingNotInThreads(forgePending, forgeThreads).filter((p) => !forge?.links?.claimedPending.has(p)),
+    [forgePending, forgeThreads, forge?.links],
+  );
   const forgeEntries = React.useMemo(() => [...(forge?.entries ?? [])].reverse(), [forge?.entries]);
   const forgeCount = forgeThreads.length + forgeExtraPending.length + forgeEntries.length;
   const totalCount = annotations.length + forgeCount + (editorAnnotations?.length ?? 0) + (descriptionAnnotations?.length ?? 0) + (commentAnnotations?.length ?? 0);
@@ -448,12 +456,18 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   const fileItems = React.useMemo(() => {
     const byFile = new Map<string, FileItem[]>();
     const add = (path: string, item: FileItem) => byFile.set(path, [...(byFile.get(path) ?? []), item]);
-    for (const [path, anns] of groupedAnnotations) for (const annotation of anns) add(path, { kind: 'annotation', line: annotation.lineStart, annotation });
+    for (const [path, anns] of groupedAnnotations) {
+      for (const annotation of anns) {
+        // Posted, and on the forge as a thread: listed once, as that thread (which says where it came from).
+        if (forge?.links?.threadByComment.has(annotation.id)) continue;
+        add(path, { kind: 'annotation', line: annotation.lineStart, annotation });
+      }
+    }
     for (const thread of forgeThreads) add(thread.path, { kind: 'thread', line: prThreadPlace(thread)?.line ?? 0, thread, pending: isPendingThread(thread, forgePending) });
     for (const comment of forgeExtraPending) add(comment.path, { kind: 'pending', line: comment.line ?? 0, comment });
     for (const items of byFile.values()) items.sort((a, b) => a.line - b.line);
     return byFile;
-  }, [groupedAnnotations, forgeThreads, forgePending, forgeExtraPending]);
+  }, [groupedAnnotations, forgeThreads, forgePending, forgeExtraPending, forge?.links]);
   const revealThread = React.useCallback((thread: PRReviewThread) => {
     const place = prThreadPlace(thread);
     if (place) forge?.onRevealLine?.(thread.path, place.line, place.side);
@@ -463,7 +477,10 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
   }, [forge]);
   const renderFileItem = (item: FileItem) => {
     if (item.kind === 'annotation') return renderAnnotationCard(item.annotation);
-    if (item.kind === 'thread') return <ForgeSidebarThread key={`forge:${item.thread.id}`} thread={item.thread} forge={forge?.label ?? 'GitHub'} pending={item.pending} onReveal={revealThread} />;
+    if (item.kind === 'thread') {
+      const origin = forge?.links ? threadOrigin(item.thread, forge.links, forge.pendingThreadIds) : undefined;
+      return <ForgeSidebarThread key={`forge:${item.thread.id}`} thread={item.thread} forge={forge?.label ?? 'GitHub'} pending={item.pending || !!origin?.pending} origin={origin} onReveal={revealThread} />;
+    }
     return <ForgeSidebarPending key={`pending:${item.comment.path}:${item.comment.line}:${item.comment.body.slice(0, 40)}`} comment={item.comment} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} onReveal={revealPending} />;
   };
 
@@ -574,7 +591,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
           author={isNote ? undefined : annotation.author}
           createdAt={annotation.createdAt}
         />
-        <CommentFromNoteMeta fromNote={annotation.fromNote} forClaude={annotation.forClaude} waiting={isAwaitingWording(annotation)} onAskClaude={isAwaitingWording(annotation) && noteActions?.askClaude ? () => noteActions.askClaude!(annotation.id) : undefined} />
+        <CommentFromNoteMeta fromNote={annotation.fromNote} forClaude={annotation.forClaude} waiting={isAwaitingWording(annotation)} wording={noteWording(annotation)} forgeState={forge?.links ? forgeStateOf(annotation.id, forge.links, forge.pendingThreadIds) : undefined} onAskClaude={isAwaitingWording(annotation) && noteActions?.askClaude ? () => noteActions.askClaude!(annotation.id) : undefined} />
         {annotation.markdownPreview && (
           <div className="mt-1 mb-1 border-l-2 border-border/40 pl-1.5 text-xs italic text-muted-foreground/80 line-clamp-2">
             {annotation.markdownPreview.originalText}

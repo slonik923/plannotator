@@ -7,7 +7,7 @@ import { CommentActions } from './CommentActions';
 import { renderInlineMarkdown } from '../utils/renderInlineMarkdown';
 import { isAgentGeneratedFinding } from '../utils/explainFinding';
 import { noteKindColor } from '@plannotator/ui/components/NoteKindBadge';
-import { isAwaitingWording, noteKindLabel } from '@plannotator/ui/utils/noteAnnotations';
+import { isAwaitingWording, noteWording } from '@plannotator/ui/utils/noteAnnotations';
 import { useNoteActions } from './noteActions';
 import { TextLinkOriginProvider } from './TextLinks';
 import { CommentFromNoteMeta, CompactNoteRow, HiddenNoteMarker } from './NoteParts';
@@ -107,7 +107,7 @@ export const InlineAnnotation: React.FC<InlineAnnotationProps> = ({
       />
       </div>
       </div>
-      <CommentFromNoteMeta fromNote={metadata.fromNote} forClaude={metadata.forClaude} waiting={waiting} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(metadata.annotationId) : undefined} />
+      <CommentFromNoteMeta fromNote={metadata.fromNote} forClaude={metadata.forClaude} waiting={waiting} wording={noteWording({ type: metadata.type, fromNote: metadata.fromNote, text: metadata.text, forClaude: metadata.forClaude, source: metadata.source })} forgeState={metadata.forgeState} onAskClaude={waiting && noteActions?.askClaude ? () => noteActions.askClaude!(metadata.annotationId) : undefined} />
       {metadata.text && (
         <ClampedCommentBody className="review-comment-body">{renderInlineMarkdown(metadata.text)}</ClampedCommentBody>
       )}

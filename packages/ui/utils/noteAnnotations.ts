@@ -136,11 +136,46 @@ export function noteKindColorVar(kind: string | undefined): string {
  * for Claude, "posted" once it went out in a review posted to the PR platform
  * (`postedAt`; the session stays open after posting).
  */
-export type NoteStatus = { state: 'in-review' | 'waiting' | 'posted'; commentId: string };
+/** Who gave a comment made from a note its words: the note's own words, the reviewer, or the agent asked to. */
+export type NoteWording = 'as-note' | 'you' | 'claude';
+
+export type NoteStatus = {
+  state: 'in-review' | 'waiting' | 'posted';
+  commentId: string;
+  /** Absent while the agent's wording is awaited. */
+  wording?: NoteWording;
+  /** Where the comment stands on the forge, once known there: in the reviewer's pending review, or posted. */
+  onForge?: 'pending' | 'posted';
+};
+
+const sameWords = (a: string | undefined, b: string | undefined) => (a ?? '').replace(/\s+/g, ' ').trim() === (b ?? '').replace(/\s+/g, ' ').trim();
+
+/** Who worded a comment made from a note; null for a comment not made from one, or one still waiting for the agent. */
+export function noteWording(comment: Pick<CodeAnnotation, 'type' | 'fromNote' | 'text' | 'forClaude' | 'source'>): NoteWording | null {
+  if (!comment.fromNote || isAwaitingWording(comment)) return null;
+  if (comment.source) return 'claude';
+  return sameWords(comment.text, comment.fromNote.text) ? 'as-note' : 'you';
+}
+
+export const NOTE_WORDING_LABEL: Record<NoteWording, string> = {
+  'as-note': 'same words',
+  you: 'rephrased by you',
+  claude: 'rephrased by Claude',
+};
+
+/** A note's status in words: where its comment is, and who worded it ("Pending on GitHub · rephrased by Claude"). */
+export function noteStatusLabel(status: NoteStatus, forge = 'GitHub'): string {
+  const where = status.onForge === 'posted' || status.state === 'posted'
+    ? 'Posted'
+    : status.onForge === 'pending'
+      ? `Pending on ${forge}`
+      : NOTE_STATUS_LABEL[status.state];
+  return status.wording && status.state !== 'waiting' ? `${where} · ${NOTE_WORDING_LABEL[status.wording]}` : where;
+}
 
 type StatusFields = Pick<
   CodeAnnotation,
-  'id' | 'type' | 'filePath' | 'lineStart' | 'lineEnd' | 'side' | 'text' | 'fromNote' | 'forClaude' | 'postedAt'
+  'id' | 'type' | 'filePath' | 'lineStart' | 'lineEnd' | 'side' | 'text' | 'fromNote' | 'forClaude' | 'postedAt' | 'source' | 'kind'
 >;
 
 /**
@@ -153,10 +188,14 @@ export function noteStatuses<T extends StatusFields>(annotations: readonly T[]):
   const notes = annotations.filter(isNoteAnnotation);
   if (notes.length === 0) return statuses;
   const comments = annotations.filter((a) => !isNoteAnnotation(a));
-  const status = (comment: T): NoteStatus => ({
-    state: comment.postedAt ? 'posted' : comment.forClaude?.trim() ? 'waiting' : 'in-review',
-    commentId: comment.id,
-  });
+  const status = (comment: T, note: T): NoteStatus => {
+    const wording = comment.fromNote ? noteWording(comment) : sameWords(comment.text, note.text) ? 'as-note' : 'you';
+    return {
+      state: comment.postedAt ? 'posted' : comment.forClaude?.trim() ? 'waiting' : 'in-review',
+      commentId: comment.id,
+      ...(wording ? { wording } : {}),
+    };
+  };
   for (const note of notes) {
     const linked = comments.find((c) => c.fromNote?.id === note.id);
     const noteText = note.text?.trim();
@@ -165,7 +204,7 @@ export function noteStatuses<T extends StatusFields>(annotations: readonly T[]):
         c.filePath === note.filePath && c.lineStart === note.lineStart && c.lineEnd === note.lineEnd &&
         c.side === note.side && c.text?.trim() === noteText)
       : undefined);
-    if (same) statuses.set(note.id, status(same));
+    if (same) statuses.set(note.id, status(same, note));
   }
   return statuses;
 }

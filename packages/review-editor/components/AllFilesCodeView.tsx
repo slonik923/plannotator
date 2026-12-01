@@ -3161,6 +3161,7 @@ const AllFilesCodeViewBody: React.FC<AllFilesCodeViewProps> = ({
               a.severity ?? '', a.reasoning ?? '', a.author ?? '',
               a.reviewProfileLabel ?? '', a.source ?? '', a.createdAt ?? 0, a.kind ?? '',
               a.noteCollapsed ? 1 : 0, a.fromNote?.kind ?? '', a.fromNote?.text ?? '', a.forClaude ?? '', a.postedAt ?? 0,
+              a.forgeState ?? '',
             ]);
         map.set(a.filePath, `${map.get(a.filePath) ?? ''}${sig}\n`);
       }

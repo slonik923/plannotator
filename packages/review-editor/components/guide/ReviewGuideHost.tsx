@@ -67,7 +67,9 @@ export const ReviewGuideHost: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pr?.url]);
   const threads = prContext?.reviewThreads;
-  const threadLineNotes = useMemo(() => forgeThreadLineNotes(threads, forge, pr), [threads, forge, pr]);
+  const ownThreadNotes = useMemo(() => forgeThreadLineNotes(threads, forge, pr), [threads, forge, pr]);
+  // The app's, which say what of the reviewer's each thread came from; our own when a host gives none.
+  const threadLineNotes = state.forgeThreadNotes ?? ownThreadNotes;
   const renderSectionFooter = useCallback(
     (index: number) => {
       const files = chapterFiles?.[index];
