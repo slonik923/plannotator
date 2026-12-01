@@ -83,6 +83,7 @@ describe('forge threads in the guide', () => {
     expect(plainSnippet('<p><a href="https://linear.app/x">VOY-1</a> Plans</p>')).toBe('VOY-1 Plans');
     expect(plainSnippet('### Wiz Scan Summary\n| Scanner | Findings |\n|:---|:---|\n| SAST | 0 |')).toBe('Wiz Scan Summary Scanner Findings SAST 0');
     expect(plainSnippet('See [the docs](https://x.y) and ![img](a.png)')).toBe('See the docs and');
+    expect(plainSnippet('Findings&ensp;0 &amp; more&#33;')).toBe('Findings 0 & more!');
   });
 
   test("bots' hidden markers (HTML comments) are not shown, as on the forge", async () => {

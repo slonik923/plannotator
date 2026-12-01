@@ -175,7 +175,10 @@ export const GuideView: React.FC<GuideViewProps> = ({
     if (!shownRevealTarget) return null;
     const { line: askedLine, ...target } = shownRevealTarget;
     const pending = pendingLineRef.current;
-    const line = askedLine ?? (pending?.filePath === target.filePath ? pending.line : undefined);
+    const line =
+      askedLine ??
+      (pending?.filePath === target.filePath ? pending.line : undefined) ??
+      (target.lines ? { side: 'new' as const, line: target.lines.start } : undefined);
     const cardKey = pickCardKey(allCards.filter((card) => card.path === target.filePath), line);
     return {
       ...target,

@@ -46,7 +46,13 @@ export function plainSnippet(text: string): string {
     .replace(/^\s*\|?\s*:?-{2,}.*$/gm, ' ')
     .replace(/\|/g, ' ')
     .replace(/(\*\*|__|~~|`+)/g, '')
-    .replace(/&nbsp;|&amp;|&lt;|&gt;/g, (m) => ({ '&nbsp;': ' ', '&amp;': '&', '&lt;': '<', '&gt;': '>' })[m] ?? m)
+    .replace(/&(nbsp|ensp|emsp|thinsp|amp|lt|gt|quot|#\d+|#x[0-9a-f]+);/gi, (m, name: string) => {
+      const named: Record<string, string> = { nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"' };
+      const key = name.toLowerCase();
+      if (key in named) return named[key]!;
+      const code = key.startsWith('#x') ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -75,6 +81,56 @@ export function OpenOnForge({ url, forge, className = '' }: { url?: string; forg
     </a>
   );
 }
+
+/**
+ * After a jump to a thread's line, bring its card in the code to the middle of the view. The jump opens the file, but
+ * a guide draws a file's rows only near the view (its file opens at the top), so the card may not exist yet: the
+ * guide's page is moved down through the file, a screen at a time, until the card is drawn, then the card is centred.
+ */
+export function scrollToForgeThread(threadId: string, filePath?: string): void {
+  if (typeof window === 'undefined') return;
+  const visibleCard = () =>
+    [...document.querySelectorAll(`[data-forge-thread="${CSS.escape(threadId)}"]`)].find((el) => el.getBoundingClientRect().height > 0);
+  const shellOf = () =>
+    filePath
+      ? [...document.querySelectorAll('[data-guide-file-path]')].find(
+          (el) => el.getAttribute('data-guide-file-path') === filePath && el.getBoundingClientRect().height > 0,
+        )
+      : undefined;
+  const scrollerOf = (el: Element): HTMLElement | null => {
+    for (let at = el.parentElement; at; at = at.parentElement) {
+      const overflow = getComputedStyle(at).overflowY;
+      if ((overflow === 'auto' || overflow === 'scroll') && at.scrollHeight > at.clientHeight) return at;
+    }
+    return null;
+  };
+  let tries = 0;
+  let stepped = false;
+  const attempt = () => {
+    const card = visibleCard();
+    if (card) {
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    if (++tries > 24) return;
+    const shell = shellOf();
+    const scroller = shell ? scrollerOf(shell) : null;
+    if (shell && scroller) {
+      const shellBox = shell.getBoundingClientRect();
+      const viewBox = scroller.getBoundingClientRect();
+      if (!stepped) {
+        // First the file's top at the top of the view, then down a screen at a time while the file goes on.
+        scroller.scrollTop += shellBox.top - viewBox.top;
+        stepped = true;
+      } else if (shellBox.bottom > viewBox.bottom) {
+        scroller.scrollTop += Math.max(200, scroller.clientHeight * 0.8);
+      }
+    }
+    window.setTimeout(attempt, 140);
+  };
+  window.setTimeout(attempt, 120);
+}
+
 
 /** One review thread from the forge, on its line: who said what, replies under it, read only. A resolved one starts folded. */
 export function ForgeThreadCard({ thread, forge, pr, origin }: { thread: PRReviewThread; forge: string; pr: PRMetadata | null; origin?: ForgeThreadOrigin }) {
@@ -246,7 +302,24 @@ const DISCUSSION_SHOWN = 3;
 export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr: PRMetadata | null }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(false);
+  const [target, setTarget] = useState<string | null>(null);
   const forge = pr ? getPlatformLabel(pr) : 'GitHub';
+  const listRef = React.useRef<HTMLUListElement>(null);
+  React.useEffect(() => {
+    const onReveal = (event: Event) => {
+      const id = (event as CustomEvent<{ id: string }>).detail?.id;
+      if (!id) return;
+      setOpen(true);
+      setAll(true);
+      setTarget(id);
+    };
+    window.addEventListener(GUIDE_DISCUSSION_REVEAL, onReveal);
+    return () => window.removeEventListener(GUIDE_DISCUSSION_REVEAL, onReveal);
+  }, []);
+  React.useEffect(() => {
+    if (!target || !open) return;
+    listRef.current?.querySelector(`[data-guide-discussion-id="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [target, open, all]);
   const images = proxiesGitHubImages(pr);
   const entries = useMemo(() => discussionEntries(context), [context]);
   if (entries.length === 0) return null;
@@ -268,9 +341,14 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
           </button>
         )}
       </div>
-      {open && <ul className="divide-y divide-border/60">
+      {open && <ul ref={listRef} className="divide-y divide-border/60">
         {shown.map((entry) => (
-          <li key={`${entry.kind}:${entry.id}`} data-guide-discussion-entry={entry.kind} className="flex flex-col gap-1 px-4 py-2.5">
+          <li
+            key={`${entry.kind}:${entry.id}`}
+            data-guide-discussion-entry={entry.kind}
+            data-guide-discussion-id={`${entry.kind}:${entry.id}`}
+            className={`flex flex-col gap-1 px-4 py-2.5 transition-colors ${target === `${entry.kind}:${entry.id}` ? 'bg-primary/5' : ''}`}
+          >
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
               <span className="font-medium text-foreground">{entry.author}</span>
               {entry.kind === 'review' && <span className="rounded-full border border-border px-1.5 text-[10px]">{REVIEW_STATE[entry.state] ?? entry.state}</span>}
@@ -316,23 +394,38 @@ export function ForgeSidebarThread({
   forge,
   pending = false,
   origin,
+  pr = null,
   onReveal,
 }: {
   thread: PRReviewThread;
   forge: string;
   pending?: boolean;
   origin?: ForgeThreadOrigin;
+  pr?: PRMetadata | null;
   onReveal?: (thread: PRReviewThread) => void;
 }) {
-  const [repliesOpen, setRepliesOpen] = useState(false);
+  // One click opens the whole thread here (the first comment and every reply) and shows its line in the code.
+  const [open, setOpen] = useState(false);
   const shown = thread.comments.filter((c) => !c.isMinimized);
   const first = shown[0] ?? thread.comments[0];
   if (!first) return null;
   const replies = shown.slice(1);
   const place = prThreadPlace(thread);
+  const images = proxiesGitHubImages(pr);
   return (
-    <div data-sidebar-forge-thread={thread.id} className={`${sidebarCard} ${thread.isResolved ? 'opacity-60' : ''}`}>
-      <button type="button" onClick={() => onReveal?.(thread)} className="block w-full text-left">
+    <div data-sidebar-forge-thread={thread.id} data-open={open ? '' : undefined} className={`${sidebarCard} ${thread.isResolved && !open ? 'opacity-60' : ''} ${open ? 'border-border' : ''}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((o) => !o);
+          if (!open) {
+            onReveal?.(thread);
+            scrollToForgeThread(thread.id, thread.path);
+          }
+        }}
+        className="block w-full text-left"
+      >
         <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
           {pending && !origin ? <SidebarBadge tone="pending">Pending on {forge}</SidebarBadge> : <SidebarBadge>{forge}</SidebarBadge>}
           {place && <span className="font-mono">L{place.line}</span>}
@@ -342,64 +435,100 @@ export function ForgeSidebarThread({
           <span className="ml-auto flex-none">{day(first.createdAt)}</span>
         </span>
         {origin && <span className="mb-1 block"><ThreadOriginLine origin={origin} forge={forge} /></span>}
-        <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{firstLine(first.body)}</span>
+        {!open && <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{firstLine(first.body)}</span>}
+        {!open && replies.length > 0 && (
+          <span data-forge-replies-toggle="" className="mt-1 block text-[11px] text-muted-foreground">
+            {replies.length} repl{replies.length === 1 ? 'y' : 'ies'}
+          </span>
+        )}
       </button>
-      {replies.length > 0 && (
-        <button
-          type="button"
-          data-forge-replies-toggle=""
-          aria-expanded={repliesOpen}
-          onClick={() => setRepliesOpen((o) => !o)}
-          className="mt-1 text-[11px] text-muted-foreground hover:text-foreground"
-        >
-          {repliesOpen ? 'Hide replies' : `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}`}
-        </button>
+      {open && (
+        <div data-forge-thread-full="" className="flex flex-col gap-2">
+          <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(first.body)} textClassName="text-[12.5px]" />
+          <Reactions reactions={first.reactions} />
+          {replies.length > 0 && (
+            <ul data-forge-replies="" className="flex flex-col gap-2 border-l border-border pl-2">
+              {replies.map((reply) => (
+                <li key={reply.id} className="flex flex-col gap-0.5">
+                  <span className="text-[11px] text-muted-foreground">
+                    <span className="mr-1 font-medium text-foreground">{reply.author}</span>
+                    {day(reply.createdAt)}
+                  </span>
+                  <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(reply.body)} textClassName="text-[12.5px]" />
+                  <Reactions reactions={reply.reactions} />
+                </li>
+              ))}
+            </ul>
+          )}
+          <span className="flex justify-end"><OpenOnForge url={first.url} forge={forge} /></span>
+        </div>
       )}
-      {repliesOpen && (
-        <ul data-forge-replies="" className="mt-1 flex flex-col gap-1.5 border-l border-border pl-2">
-          {replies.map((reply) => (
-            <li key={reply.id} className="text-[12px] leading-snug">
-              <span className="mr-1 font-medium text-foreground">{reply.author}</span>
-              <span className="mr-1 text-muted-foreground">{day(reply.createdAt)}</span>
-              <span className="line-clamp-3 text-foreground/90">{firstLine(reply.body)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <OpenOnForge url={first.url} forge={forge} className="absolute right-1 top-1 bg-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" />
     </div>
   );
 }
 
 /** A general comment or a review summary from the forge, in the sidebar's Global comments. */
-export function ForgeSidebarEntry({ entry, forge, prUrl }: { entry: DiscussionEntry; forge: string; prUrl?: string }) {
+/** Ask an open guide to show one of its Discussion entries: the block opens, shows every entry, and scrolls to it. */
+export const GUIDE_DISCUSSION_REVEAL = 'plannotator:guide-discussion-reveal';
+
+export function ForgeSidebarEntry({ entry, forge, prUrl, pr = null }: { entry: DiscussionEntry; forge: string; prUrl?: string; pr?: PRMetadata | null }) {
+  // One click opens the whole comment here, and in an open guide the Discussion at its top, on this entry.
+  const [open, setOpen] = useState(false);
   const text = firstLine(entry.body);
+  const images = proxiesGitHubImages(pr);
   return (
-    <div data-sidebar-forge-entry={entry.kind} className={sidebarCard}>
-      <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
-        <SidebarBadge>{forge}</SidebarBadge>
-        <span className="min-w-0 truncate font-medium text-foreground">{entry.author}</span>
-        {entry.kind === 'review' && <span className="flex-none">· {reviewStateLabel(entry.state)}</span>}
-        <span className="ml-auto flex-none">{day(entry.at)}</span>
-      </span>
-      {text && <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{text}</span>}
-      <OpenOnForge url={entry.url ?? prUrl} forge={forge} className="absolute bottom-1 right-1 bg-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" />
+    <div data-sidebar-forge-entry={entry.kind} data-open={open ? '' : undefined} className={`${sidebarCard} ${open ? 'border-border' : ''}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((o) => !o);
+          if (!open && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(GUIDE_DISCUSSION_REVEAL, { detail: { id: `${entry.kind}:${entry.id}` } }));
+        }}
+        className="block w-full text-left"
+      >
+        <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
+          <SidebarBadge>{forge}</SidebarBadge>
+          <span className="min-w-0 truncate font-medium text-foreground">{entry.author}</span>
+          {entry.kind === 'review' && <span className="flex-none">· {reviewStateLabel(entry.state)}</span>}
+          <span className="ml-auto flex-none">{day(entry.at)}</span>
+        </span>
+        {!open && text && <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{text}</span>}
+      </button>
+      {open && visibleBody(entry.body) && (
+        <div data-forge-entry-full="">
+          <MarkdownBody prMedia authenticatedImages={images} forgejoPR={pr} markdown={visibleBody(entry.body)} textClassName="text-[12.5px]" />
+          {entry.kind === 'comment' && <Reactions reactions={entry.reactions} className="mt-1" />}
+        </div>
+      )}
+      {open && <span className="mt-1 flex justify-end"><OpenOnForge url={entry.url ?? prUrl} forge={forge} /></span>}
     </div>
   );
 }
 
 /** One of the person's pending comments on the forge: not submitted yet, so only they see it there. */
 export function ForgeSidebarPending({ comment, forge, prUrl, onReveal }: { comment: PendingForgeComment; forge: string; prUrl?: string; onReveal?: (comment: PendingForgeComment) => void }) {
+  const [open, setOpen] = useState(false);
   return (
-    <div data-sidebar-forge-pending="" className={sidebarCard}>
-      <button type="button" onClick={() => onReveal?.(comment)} className="block w-full text-left">
+    <div data-sidebar-forge-pending="" data-open={open ? '' : undefined} className={sidebarCard}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          setOpen((o) => !o);
+          if (!open) onReveal?.(comment);
+        }}
+        className="block w-full text-left"
+      >
         <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
           <SidebarBadge tone="pending">Pending on {forge}</SidebarBadge>
           {comment.line ? <span className="font-mono">L{comment.line}</span> : <span>whole file</span>}
         </span>
-        <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{firstLine(comment.body)}</span>
+        {open
+          ? <span className="block whitespace-pre-wrap text-[12.5px] leading-snug text-foreground/90">{visibleBody(comment.body)}</span>
+          : <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{firstLine(comment.body)}</span>}
       </button>
-      <OpenOnForge url={prUrl ? `${prUrl}/files` : undefined} forge={forge} className="absolute bottom-1 right-1 bg-card opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100" />
+      {open && <span className="mt-1 flex justify-end"><OpenOnForge url={prUrl ? `${prUrl}/files` : undefined} forge={forge} /></span>}
     </div>
   );
 }
