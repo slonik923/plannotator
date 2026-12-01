@@ -3,6 +3,7 @@ import type { GuideDiffRange } from '@plannotator/core/guide-notes';
 import { getPlatformLabel, type PRContext, type PRMetadata, type PRReviewThread } from '@plannotator/shared/pr-types';
 import { MarkdownBody } from '../MarkdownBody';
 import { Reactions } from '../Reactions';
+import { emojifyMarkdown } from '../../utils/emojiShortcodes';
 import { ClampedCommentBody } from '../ClampedCommentBody';
 import { proxiesGitHubImages } from '../../utils/prImage';
 import type { HostLineNote } from '../hostLineNotes';
@@ -38,7 +39,7 @@ export function visibleBody(text: string): string {
 
 /** A comment as one line of plain words, for a preview: no HTML, Markdown markers, link targets or table rules. */
 export function plainSnippet(text: string): string {
-  return visibleBody(text)
+  return emojifyMarkdown(visibleBody(text))
     .replace(/<[^>]+>/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -62,7 +63,7 @@ function firstLine(text: string): string {
 }
 
 /** "Open on GitHub ↗": the forge's own page for a comment, in a new tab. */
-export function OpenOnForge({ url, forge, className = '' }: { url?: string; forge: string; className?: string }) {
+export function OpenOnForge({ url, forge, className = '', iconOnly = false }: { url?: string; forge: string; className?: string; iconOnly?: boolean }) {
   if (!url) return null;
   return (
     <a
@@ -73,8 +74,9 @@ export function OpenOnForge({ url, forge, className = '' }: { url?: string; forg
       onClick={(e) => e.stopPropagation()}
       className={`inline-flex flex-none items-center gap-1 rounded px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground ${className}`}
       title={`Open on ${forge} in a new tab`}
+      aria-label={iconOnly ? `Open on ${forge}` : undefined}
     >
-      Open on {forge}
+      {!iconOnly && `Open on ${forge}`}
       <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
         <path strokeLinecap="round" strokeLinejoin="round" d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5" />
       </svg>
@@ -295,6 +297,47 @@ export function discussionEntries(context: PRContext | null | undefined): Discus
 
 export const reviewStateLabel = (state: string) => REVIEW_STATE[state] ?? state;
 
+/** A review's verdict as GitHub shows it in a timeline: a mark and the words, in the verdict's colour. */
+const REVIEW_EVENT: Record<string, { mark: string; verb: string; tone: string }> = {
+  APPROVED: { mark: '✓', verb: 'approved these changes', tone: 'text-success border-success/40 bg-success/10' },
+  CHANGES_REQUESTED: { mark: '±', verb: 'requested changes', tone: 'text-destructive border-destructive/40 bg-destructive/10' },
+  DISMISSED: { mark: '⊘', verb: "'s review was dismissed", tone: 'text-muted-foreground border-border bg-muted/40' },
+  COMMENTED: { mark: '💬', verb: 'reviewed', tone: 'text-muted-foreground border-border bg-muted/40' },
+};
+
+export function reviewEvent(state: string) {
+  return REVIEW_EVENT[state] ?? { mark: '•', verb: reviewStateLabel(state).toLowerCase(), tone: 'text-muted-foreground border-border bg-muted/40' };
+}
+
+/** A review's verdict as a coloured badge (beside a review that has words). */
+export function ReviewStateBadge({ state }: { state: string }) {
+  const event = reviewEvent(state);
+  return (
+    <span data-review-state={state} className={`inline-flex flex-none items-center gap-1 rounded-full border px-1.5 text-[10.5px] font-medium leading-[18px] ${event.tone}`}>
+      <span aria-hidden>{event.mark}</span>
+      {reviewStateLabel(state)}
+    </span>
+  );
+}
+
+/** A review with no words of its own, as one line: "✓ ann approved these changes · Nov 30". */
+export function ReviewEventLine({ author, state, at, url, forge, className = '', compact = false }: { author: string; state: string; at: string; url?: string; forge: string; className?: string; compact?: boolean }) {
+  const event = reviewEvent(state);
+  // In a narrow panel: the verdict's own word ("Approved") and the link as an icon, so the name keeps its room.
+  const verb = compact ? reviewStateLabel(state).toLowerCase() : event.verb;
+  return (
+    <div data-review-event={state} className={`flex min-w-0 items-center gap-2 text-[12.5px] text-muted-foreground ${className}`}>
+      <span aria-hidden className={`flex h-5 w-5 flex-none items-center justify-center rounded-full border text-[11px] ${event.tone}`}>{event.mark}</span>
+      <span className="min-w-0 truncate">
+        <span className="font-medium text-foreground">{author}</span> {verb}
+      </span>
+      <span className="flex-none">· {day(at)}</span>
+      <span className="flex-1" />
+      <OpenOnForge url={url} forge={forge} iconOnly={compact} />
+    </div>
+  );
+}
+
 /** How many of the newest entries the Discussion shows before "Show all". */
 const DISCUSSION_SHOWN = 3;
 
@@ -343,6 +386,16 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
       </div>
       {open && <ul ref={listRef} className="divide-y divide-border/60">
         {shown.map((entry) => (
+          entry.kind === 'review' && !visibleBody(entry.body) ? (
+            <li
+              key={`${entry.kind}:${entry.id}`}
+              data-guide-discussion-entry={entry.kind}
+              data-guide-discussion-id={`${entry.kind}:${entry.id}`}
+              className={`px-4 py-2 transition-colors ${target === `${entry.kind}:${entry.id}` ? 'bg-primary/5' : ''}`}
+            >
+              <ReviewEventLine author={entry.author} state={entry.state} at={entry.at} url={entry.url ?? pr?.url} forge={forge} />
+            </li>
+          ) : (
           <li
             key={`${entry.kind}:${entry.id}`}
             data-guide-discussion-entry={entry.kind}
@@ -351,7 +404,7 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
           >
             <div className="flex items-center gap-1.5 text-[12px] text-muted-foreground">
               <span className="font-medium text-foreground">{entry.author}</span>
-              {entry.kind === 'review' && <span className="rounded-full border border-border px-1.5 text-[10px]">{REVIEW_STATE[entry.state] ?? entry.state}</span>}
+              {entry.kind === 'review' && <ReviewStateBadge state={entry.state} />}
               <span>{day(entry.at)}</span>
               <span className="flex-1" />
               <OpenOnForge url={entry.url ?? pr?.url} forge={forge} />
@@ -363,6 +416,7 @@ export function GuideDiscussion({ context, pr }: { context: PRContext | null; pr
             )}
             {entry.kind === 'comment' && <Reactions reactions={entry.reactions} />}
           </li>
+          )
         ))}
       </ul>}
     </section>
@@ -476,6 +530,14 @@ export function ForgeSidebarEntry({ entry, forge, prUrl, pr = null }: { entry: D
   const [open, setOpen] = useState(false);
   const text = firstLine(entry.body);
   const images = proxiesGitHubImages(pr);
+  // A verdict with no words: one line, nothing to open.
+  if (entry.kind === 'review' && !visibleBody(entry.body)) {
+    return (
+      <div data-sidebar-forge-entry={entry.kind} className={sidebarCard}>
+        <ReviewEventLine compact author={entry.author} state={entry.state} at={entry.at} url={entry.url ?? prUrl} forge={forge} />
+      </div>
+    );
+  }
   return (
     <div data-sidebar-forge-entry={entry.kind} data-open={open ? '' : undefined} className={`${sidebarCard} ${open ? 'border-border' : ''}`}>
       <button
@@ -490,7 +552,7 @@ export function ForgeSidebarEntry({ entry, forge, prUrl, pr = null }: { entry: D
         <span className="mb-1 flex items-center gap-1.5 text-muted-foreground">
           <SidebarBadge>{forge}</SidebarBadge>
           <span className="min-w-0 truncate font-medium text-foreground">{entry.author}</span>
-          {entry.kind === 'review' && <span className="flex-none">· {reviewStateLabel(entry.state)}</span>}
+          {entry.kind === 'review' && <ReviewStateBadge state={entry.state} />}
           <span className="ml-auto flex-none">{day(entry.at)}</span>
         </span>
         {!open && text && <span className="line-clamp-2 text-[12.5px] leading-snug text-foreground/90">{text}</span>}
