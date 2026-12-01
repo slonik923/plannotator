@@ -76,6 +76,9 @@ describe.skipIf(!hasDom)('the Comments tab with the forge', () => {
     const entry = el.querySelector('[data-sidebar-forge-entry]')!;
     expect(entry.textContent).toContain('dee');
     expect(entry.textContent).toContain('Approved');
+    // The link sits in the opened card, under the whole comment.
+    expect(entry.querySelector('a[data-forge-open]')).toBeNull();
+    await act(async () => entry.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
     const link = entry.querySelector<HTMLAnchorElement>('a[data-forge-open]')!;
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('href')).toBe('https://github.com/o/r/pull/7#pullrequestreview-1');
@@ -105,5 +108,48 @@ describe.skipIf(!hasDom)('the Comments tab with the forge', () => {
     expect(el.querySelectorAll('[data-sidebar-forge-pending]')).toHaveLength(0);
     expect(el.textContent).toContain('mine c7'.replace('mine c7', 'Pending, not in a thread yet'));
     expect(el.querySelector('[data-forge-state="pending"]')).not.toBeNull();
+  });
+
+  test('a click opens a thread in full, replies too, and shows its line in the code', async () => {
+    const long = 'A long remark. '.repeat(30).trim();
+    const revealed: Array<[string, number]> = [];
+    const threads = [{ ...forge.threads[0]!, comments: [{ ...forge.threads[0]!.comments[0]!, body: long }, { id: 'r1', author: 'bob', body: 'Agreed.', createdAt: '2026-11-03T10:00:00Z', url: 'https://github.com/o/r/pull/7#r1' }] }];
+    const el = await render([], { ...forge, threads, entries: [], pending: [], onRevealLine: (path, line) => revealed.push([path, line]) });
+    const card = el.querySelector('[data-sidebar-forge-thread="t1"]')!;
+    expect(card.querySelector('[data-forge-thread-full]')).toBeNull();
+    await act(async () => card.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+    expect(card.querySelector('[data-forge-thread-full]')!.textContent).toContain(long);
+    expect(card.querySelector('[data-forge-replies]')!.textContent).toContain('Agreed.');
+    expect(revealed).toEqual([['src/a.ts', 30]]);
+  });
+
+  test("a click opens a general comment in full and asks an open guide's Discussion to show it", async () => {
+    const asked: string[] = [];
+    const listen = (e: Event) => asked.push((e as CustomEvent<{ id: string }>).detail.id);
+    window.addEventListener('plannotator:guide-discussion-reveal', listen);
+    try {
+      const el = await render([]);
+      const entry = el.querySelector('[data-sidebar-forge-entry]')!;
+      await act(async () => entry.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
+      expect(entry.querySelector('[data-forge-entry-full]')!.textContent).toContain('Looks good overall.');
+      expect(asked).toEqual(['review:r1']);
+    } finally {
+      window.removeEventListener('plannotator:guide-discussion-reveal', listen);
+    }
+  });
+
+  test("the reviewer's own comment shows whole once selected", async () => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const mine = ann('c5', { text: 'Long words. '.repeat(40).trim() });
+    const draw = (selected: string | null) => root!.render(
+      <ReviewSidebar isOpen onClose={() => {}} activeTab="annotations" annotations={[mine]} forge={null} files={[]}
+        selectedAnnotationId={selected} onSelectAnnotation={() => {}} onNavigateToAnnotation={() => {}} onDeleteAnnotation={() => {}} />,
+    );
+    await act(async () => draw(null));
+    expect(host.querySelector('[data-sidebar-comment-text]')!.className).toContain('line-clamp-2');
+    await act(async () => draw('c5'));
+    expect(host.querySelector('[data-sidebar-comment-text]')!.className).not.toContain('line-clamp-2');
   });
 });

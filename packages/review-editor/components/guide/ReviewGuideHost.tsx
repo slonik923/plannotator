@@ -99,6 +99,7 @@ export const ReviewGuideHost: React.FC<{
       fontSize: state.fontSize,
       annotations: state.allAnnotations,
       hostLineNotes: threadLineNotes,
+      lineTarget: state.guideLineTarget ?? null,
       selectedAnnotationId: state.selectedAnnotationId,
       scrollTargetAnnotation: state.scrollTargetAnnotation,
       // Only the focused card is the selection target; a shared pending

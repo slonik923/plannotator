@@ -479,7 +479,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
     if (item.kind === 'annotation') return renderAnnotationCard(item.annotation);
     if (item.kind === 'thread') {
       const origin = forge?.links ? threadOrigin(item.thread, forge.links, forge.pendingThreadIds) : undefined;
-      return <ForgeSidebarThread key={`forge:${item.thread.id}`} thread={item.thread} forge={forge?.label ?? 'GitHub'} pending={item.pending || !!origin?.pending} origin={origin} onReveal={revealThread} />;
+      return <ForgeSidebarThread key={`forge:${item.thread.id}`} thread={item.thread} pr={prMetadata ?? null} forge={forge?.label ?? 'GitHub'} pending={item.pending || !!origin?.pending} origin={origin} onReveal={revealThread} />;
     }
     return <ForgeSidebarPending key={`pending:${item.comment.path}:${item.comment.line}:${item.comment.body.slice(0, 40)}`} comment={item.comment} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} onReveal={revealPending} />;
   };
@@ -621,7 +621,8 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
             </div>
           </div>
         ) : annotation.text && (
-          <div className={`text-xs line-clamp-2 review-comment-markdown ${isNote ? 'text-muted-foreground' : 'text-foreground/80'}`}>
+          // Cut to two lines in the list; the selected card (a click) shows the whole comment.
+          <div data-sidebar-comment-text="" className={`text-xs ${isSelected ? '' : 'line-clamp-2'} review-comment-markdown ${isNote ? 'text-muted-foreground' : 'text-foreground/80'}`}>
             {renderInlineMarkdown(annotation.text)}
           </div>
         )}
@@ -832,7 +833,7 @@ export const ReviewSidebar: React.FC<ReviewSidebarProps> = /* React.memo */({
                         <div className="space-y-1">
                           {generalAnnotations.map((annotation) => renderAnnotationCard(annotation))}
                           {forgeEntries.map((entry) => (
-                            <ForgeSidebarEntry key={`${entry.kind}:${entry.id}`} entry={entry} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} />
+                            <ForgeSidebarEntry key={`${entry.kind}:${entry.id}`} entry={entry} pr={prMetadata ?? null} forge={forge?.label ?? 'GitHub'} prUrl={forge?.prUrl} />
                           ))}
                         </div>
                       )}

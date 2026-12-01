@@ -1979,6 +1979,8 @@ const ReviewApp: React.FC = () => {
     }
   }, []);
 
+  // The line a jump with the guide open is for (handleScrollToAILines): the guide's file panes scroll to it.
+  const [guideLineTarget, setGuideLineTarget] = useState<AllFilesLineTarget | null>(null);
   const handleScrollToAILines = useCallback((filePath: string, lineStart: number, lineEnd: number, side: 'old' | 'new') => {
     // While the guide takeover is open, the dock is only CSS-hidden — the
     // openDiffFile call would silently switch the hidden dock's file (an
@@ -1988,6 +1990,12 @@ const ReviewApp: React.FC = () => {
     // lands in that viewer.
     if (guideOpen) {
       setGuideRevealFile(prev => ({ path: filePath, token: (prev?.token ?? 0) + 1 }));
+      // And the line itself: a guide's file draws only the rows near the view, so its pane scrolls to the range.
+      setGuideLineTarget(prev => ({
+        path: filePath,
+        range: { start: lineStart, end: lineEnd, side: side === 'new' ? 'additions' : 'deletions' },
+        token: (prev?.token ?? 0) + 1,
+      }));
     } else {
       openDiffFile(filePath);
     }
@@ -5284,6 +5292,7 @@ const ReviewApp: React.FC = () => {
     callFlowInstall,
     callTreeHunkNotes: hostNotes,
     forgeThreadNotes,
+    guideLineTarget,
     callTreeRequest,
     openCallTreeNode,
     returnFromCallTree,
