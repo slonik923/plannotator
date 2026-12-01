@@ -84,6 +84,7 @@ describe('forge threads in the guide', () => {
     expect(plainSnippet('### Wiz Scan Summary\n| Scanner | Findings |\n|:---|:---|\n| SAST | 0 |')).toBe('Wiz Scan Summary Scanner Findings SAST 0');
     expect(plainSnippet('See [the docs](https://x.y) and ![img](a.png)')).toBe('See the docs and');
     expect(plainSnippet('Findings&ensp;0 &amp; more&#33;')).toBe('Findings 0 & more!');
+    expect(plainSnippet(':warning: **MSW UI preview** was created :eyes:')).toBe('⚠️ MSW UI preview was created 👀');
   });
 
   test("bots' hidden markers (HTML comments) are not shown, as on the forge", async () => {
@@ -106,12 +107,15 @@ describe('forge threads in the guide', () => {
     // A review that only wraps line comments (Commented, no text) is not an entry.
     expect(el.textContent).toContain('last: cy');
     await act(async () => el.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click());
-    const authors = () => [...el.querySelectorAll('[data-guide-discussion-entry]')].map((e) => e.querySelector('span')!.textContent);
+    const authors = () => [...el.querySelectorAll('[data-guide-discussion-entry]')].map((e) => e.querySelector('.font-medium')!.textContent);
     expect(el.textContent).toContain('Discussion on GitHub 5');
     expect(authors()).toEqual(['bob', 'eve', 'cy']);
     await act(async () => [...el.querySelectorAll('button')].find((b) => b.textContent === 'Show all 5')!.click());
     expect(authors()).toEqual(['ann', 'dee', 'bob', 'eve', 'cy']);
     expect(el.textContent).toContain('Changes requested');
+    // A verdict with no words is one event line; one with words keeps its text and a coloured badge.
+    expect(el.querySelector('[data-review-event="APPROVED"]')!.textContent).toContain('eve approved these changes');
+    expect(el.querySelector('[data-review-state="CHANGES_REQUESTED"]')).not.toBeNull();
     expect([...el.querySelectorAll('a[data-forge-open]')].every((a) => a.getAttribute('target') === '_blank')).toBe(true);
   });
 });
