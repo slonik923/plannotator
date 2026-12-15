@@ -362,6 +362,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
 
       {guide.overview && <GuideOverview overview={guide.overview} renderLink={renderLink} plain={threadHeading} />}
       {!guide.overview?.diagram && overviewFigure}
+      {host.renderOverviewMedia?.()}
 
       <div ref={viewRef} className={threadHeading ? 'gv-chapters' : bare ? 'space-y-4' : 'mt-6 space-y-4'}>
         {guide.sections.map((section, index) => (

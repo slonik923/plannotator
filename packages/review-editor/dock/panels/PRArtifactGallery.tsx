@@ -81,7 +81,8 @@ function DocumentPreview({
   );
 }
 
-function ArtifactPreview({
+/** One artifact drawn to fill its box: a picture, a video's first frame, a document's page; its icon when it fails. */
+export function ArtifactPreview({
   artifact,
   provider,
 }: {

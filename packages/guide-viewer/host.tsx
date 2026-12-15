@@ -199,6 +199,12 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    */
   renderDiscussion?: () => React.ReactNode | null;
   /**
+   * The change's own pictures and videos under the overview (the review app: the screenshots in the pull request's
+   * description), drawn whether or not the overview has a diagram, and with no overview at all. Absent, or answering
+   * null: nothing there.
+   */
+  renderOverviewMedia?: () => React.ReactNode | null;
+  /**
    * The layout the host's renderer draws, for a content-fit box's first estimate (GuideView `fitFileHeights`):
    * Split pairs a removed line with an added one on one row. Absent: counted as Unified (an over-estimate in Split,
    * which the renderer's measured height then corrects).

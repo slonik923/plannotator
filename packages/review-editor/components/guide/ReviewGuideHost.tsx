@@ -7,6 +7,7 @@ import { AllFilesCodeView, type AllFilesCodeViewProps } from '../AllFilesCodeVie
 import { storage } from '@plannotator/ui/utils/storage';
 import { chapterDiagramRenderer, overviewDiagramRenderer } from './overviewDiagram';
 import { GuideChapterNotes } from './GuideChapterNotes';
+import { GuideOverviewMedia } from './GuideOverviewMedia';
 import { useNoteActions } from '../noteActions';
 import type { GuideDiffRange } from '@plannotator/core/guide-notes';
 
@@ -93,6 +94,13 @@ export const ReviewGuideHost: React.FC<{
     [chapterFiles, chapterRanges, threads, forge],
   );
   const renderDiscussion = useCallback(() => (pr ? <GuideDiscussion context={prContext} pr={pr} /> : null), [pr, prContext]);
+  // The description's screenshots under the overview; a click opens one in the Artifacts panel.
+  const prArtifacts = state.prArtifacts;
+  const openPRArtifact = state.openPRArtifact;
+  const renderOverviewMedia = useCallback(
+    () => (pr ? <GuideOverviewMedia artifacts={prArtifacts} pr={pr} onOpen={openPRArtifact} /> : null),
+    [pr, prArtifacts, openPRArtifact],
+  );
 
   const getDiffRendererProps = useCallback(
     ({ focused }: GuideDiffRendererContext): InAppRendererProps => ({
@@ -173,8 +181,9 @@ export const ReviewGuideHost: React.FC<{
       ...(collapseAll ? { collapseAll } : {}),
       ...(chapterFiles ? { renderSectionFooter, renderSectionBadge } : {}),
       renderDiscussion,
+      renderOverviewMedia,
     }),
-    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter, renderSectionBadge, renderDiscussion],
+    [state.files, state.diffStyle, getDiffRendererProps, state.guideRevealFile, state.onGuideRevealFile, state.allFilesActiveSearchMatch, state.generatedFiles, renderOverviewDiagram, renderChapterDiagram, globalComments, collapseAll, chapterFiles, renderSectionFooter, renderSectionBadge, renderDiscussion, renderOverviewMedia],
   );
 
   return <GuideHostProvider value={value}>{children}</GuideHostProvider>;
