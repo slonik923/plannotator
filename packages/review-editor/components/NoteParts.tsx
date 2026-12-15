@@ -118,14 +118,15 @@ export const NoteCardActions: React.FC<{
 };
 
 /**
- * A note's actions, floating over its top right: Comment and × to hide it. They show on hover, on focus inside the
- * card, when the card is selected and on a device with no hover, and take no room when not shown (the card carries
- * Tailwind's `group`).
+ * A note's actions, floating over its bottom right: Comment and × to hide it. The bottom right is where a note's
+ * text is thinnest (its last line rarely runs the full width), so they cover less of it than the top right did,
+ * which sits over the first line. They show on hover, on focus inside the card, when the card is selected and on a
+ * device with no hover, and take no room (the card carries Tailwind's `group`).
  */
 export const NoteRowActions: React.FC<{ onComment: () => void; onHide?: () => void; selected?: boolean }> = ({ onComment, onHide, selected = false }) => (
   <div
     data-note-actions=""
-    className={`absolute right-1.5 top-1 flex items-center gap-0.5 rounded bg-muted px-0.5 shadow-sm transition-opacity ${
+    className={`absolute bottom-1 right-1.5 flex items-center gap-0.5 rounded bg-muted px-0.5 shadow-sm transition-opacity ${
       selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
     }`}
     onClick={(e) => e.stopPropagation()}
