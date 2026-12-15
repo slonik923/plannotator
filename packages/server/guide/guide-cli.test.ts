@@ -188,6 +188,23 @@ describe("plannotator guide", () => {
     expect(html.stderr).toContain("sections[0].diagram");
   });
 
+  test("export --guide keeps the overview and its Mermaid flowchart above the chapters, and refuses any other shape", async () => {
+    writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
+    const overview = { text: "What the change does.\n\n1. First step", diagram: { kind: "mermaid", source: 'flowchart LR\n  n0 --> n1\n  click n0 "chapter:1"' } };
+    writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, overview }));
+    const res = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch", "--out", "-"], {}, workDir);
+    expect(res.code).toBe(0);
+    const snap = embeddedSnapshot(res.stdout!);
+    // Without it the importer silently dropped pr-guide's flow diagram, and the overview had no flowchart.
+    expect(snap.guide.overview).toEqual(overview);
+    for (const bad of [{ text: "" }, { text: "x", diagram: { kind: "html", source: "<b>x</b>" } }, { text: "x", extra: 1 }]) {
+      writeFileSync(join(workDir, "guide.json"), JSON.stringify({ ...AUTHORED, overview: bad }));
+      const refused = await runGuideCli(["export", "--guide", "guide.json", "--patch", "guide.patch"], {}, workDir);
+      expect(refused.code).toBe(1);
+      expect(refused.stderr).toContain("`overview` must be");
+    }
+  });
+
   test("export --guide refuses a version 6 guide (attention) with a clear message, and refuses a bad level", async () => {
     writeFileSync(join(workDir, "guide.patch"), TWO_FILE_PATCH);
     const attention = { level: "high", reason: "The refresh guard moved." };

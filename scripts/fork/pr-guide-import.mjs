@@ -30,11 +30,14 @@ const hunks = new Map(files.flatMap((f) => f.hunks.map((h) => [h.id, h])));
 const isTest = (path) => /(\.|\/)(test|spec)\.[cm]?[jt]sx?$|\/__tests__\/|\/__snapshots__\/|\.snap$/.test(path);
 
 // --- The guide: one section per chapter, each file with the ranges its hunks cover ---
+// A hunk with no lines (a file renamed and not changed) covers no line: null, and the file is listed whole.
 function hunkRange(h) {
-  const newCount = h.lines.filter((l) => l.t === ' ' || l.t === '+').length;
-  if (newCount > 0) return { side: 'new', start: h.newStart, end: h.newStart + newCount - 1 };
-  const oldCount = h.lines.filter((l) => l.t === ' ' || l.t === '-').length;
-  return { side: 'old', start: h.oldStart, end: h.oldStart + oldCount - 1 };
+  const lines = h.lines ?? [];
+  const newCount = lines.filter((l) => l.t === ' ' || l.t === '+').length;
+  if (newCount > 0 && h.newStart >= 1) return { side: 'new', start: h.newStart, end: h.newStart + newCount - 1 };
+  const oldCount = lines.filter((l) => l.t === ' ' || l.t === '-').length;
+  if (oldCount > 0 && h.oldStart >= 1) return { side: 'old', start: h.oldStart, end: h.oldStart + oldCount - 1 };
+  return null;
 }
 const sections = final.chapters.map((ch) => {
   const byFile = new Map();
@@ -42,20 +45,63 @@ const sections = final.chapters.map((ch) => {
     const h = hunks.get(id);
     if (!h) throw new Error(`chapter "${ch.title}" names unknown hunk ${id}`);
     const f = byFile.get(h.path) ?? { file: h.path, adds: 0, dels: 0, ranges: [] };
-    f.adds += h.adds; f.dels += h.dels; f.ranges.push(hunkRange(h));
+    const range = hunkRange(h);
+    f.adds += h.adds; f.dels += h.dels;
+    if (range) f.ranges.push(range);
     byFile.set(h.path, f);
   }
   const level = ch.attention ?? 'normal';
   return {
     title: ch.title.match(/^\d+\./) ? ch.title : `${final.chapters.indexOf(ch) + 1}. ${ch.title}`,
-    overview: ch.goal,
-    diffs: [...byFile.values()].map((f) => ({ file: f.file, summary: `${isTest(f.file) ? 'test' : 'source'}, +${f.adds} −${f.dels}`, ranges: f.ranges })),
+    // pr-guide's own chapters ("Generated files", "Remaining changes") carry an explanation and no goal, and
+    // `guide import` refuses a chapter without an overview.
+    overview: [ch.goal, ch.explanation, ch.title].find((t) => typeof t === 'string' && t.trim()),
+    diffs: [...byFile.values()].map((f) => ({ file: f.file, summary: `${isTest(f.file) ? 'test' : 'source'}, ${f.adds || f.dels ? `+${f.adds} −${f.dels}` : 'renamed, no changes'}`, ...(f.ranges.length ? { ranges: f.ranges } : {}) })),
     attention: { level, ...(ch.attentionReason ? { reason: ch.attentionReason } : {}) },
   };
 });
+// --- The overview: pr-guide's summary and steps, and its flow as a Mermaid flowchart above the chapters ---
+// The same drawing as pr-guide's own mermaidFlow (new parts filled green), plus a `chapter:N` link on each box that
+// belongs to a chapter, so a click on it opens that chapter.
+function mermaidFlow(flow) {
+  if (!flow?.nodes?.length) return '';
+  const ids = new Map(flow.nodes.map((n, i) => [n.id, `n${i}`]));
+  const esc = (s) => String(s).replace(/"/g, '#quot;').replace(/[<>]/g, '');
+  const lines = ['flowchart LR'];
+  for (const n of flow.nodes) {
+    // No leading "+": Mermaid reads "+ text" as a Markdown list item.
+    const ch = n.chapter ? ` · ${String(n.chapter).padStart(2, '0')}` : '';
+    lines.push(`  ${ids.get(n.id)}["${esc(n.label + ch)}"]`);
+  }
+  for (const e of flow.edges ?? []) {
+    if (!ids.has(e.from) || !ids.has(e.to)) continue;
+    const label = e.label ? `|"${esc(e.label)}"|` : '';
+    lines.push(`  ${ids.get(e.from)} -->${label} ${ids.get(e.to)}`);
+  }
+  const added = flow.nodes.filter((n) => n.added).map((n) => ids.get(n.id));
+  if (added.length) {
+    lines.push('  classDef added fill:#e6f4ea,stroke:#2d8a4e,color:#14361f');
+    lines.push(`  class ${added.join(',')} added`);
+  }
+  for (const n of flow.nodes) {
+    if (n.chapter >= 1 && n.chapter <= sections.length) lines.push(`  click ${ids.get(n.id)} "chapter:${n.chapter}"`);
+  }
+  return lines.join('\n');
+}
+const overviewText = [
+  final.summary?.trim(),
+  (final.steps ?? []).filter((x) => x?.trim()).map((x, i) => `${i + 1}. ${x.trim()}`).join('\n'),
+  final.flow?.caption?.trim() && `*${final.flow.caption.trim()}*`,
+].filter(Boolean).join('\n\n');
+const flowchart = mermaidFlow(final.flow);
+const overview = overviewText || flowchart
+  ? { text: overviewText || 'How the change flows:', ...(flowchart ? { diagram: { kind: 'mermaid', source: flowchart } } : {}) }
+  : undefined;
+
 const guide = {
   title: opt('--title') ?? `#${pr.number} ${pr.title}`,
   intent: 'Review guide from the pr-guide skill: chapters in dependency order with attention, typed notes and used-by facts as annotations.',
+  ...(overview ? { overview } : {}),
   sections,
 };
 
@@ -108,7 +154,7 @@ writeFileSync(join(out, 'guide.json'), JSON.stringify(guide, null, 1));
 writeFileSync(join(out, 'notes.json'), JSON.stringify({ annotations: notes }, null, 1));
 writeFileSync(join(out, 'pr.patch'), readFileSync(join(dir, 'diff.patch')));
 const count = (k) => notes.filter((n) => n.kind === k).length;
-console.log(`${sections.length} chapters, ${notes.length} notes (${count('check')} check, ${count('used-by')} used-by) -> ${out}`);
+console.log(`${sections.length} chapters${overview?.diagram ? ', a flowchart' : ''}, ${notes.length} notes (${count('check')} check, ${count('used-by')} used-by) -> ${out}`);
 for (const n of notes.filter((n) => n.kind === 'check')) console.log(`  check on ${n.scope === 'file' ? 'whole file' : `line ${n.lineStart}`} of ${n.filePath}`);
 
 if (flag('--import')) {

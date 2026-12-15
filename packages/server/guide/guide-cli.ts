@@ -79,7 +79,8 @@ export const GUIDE_CLI_USAGE = [
   "Options:",
   "  --id <id>          A guide Plannotator saved (see `plannotator guide list`)",
   "  --guide <file>     A guide you wrote: { title, intent, sections[{ title, overview, diffs[{ file, summary }] }],",
-  "                     unplacedFiles?, review?{ gitRef, base }, source?, generator? }. Validated against --patch;",
+  "                     unplacedFiles?, review?{ gitRef, base }, source?, generator?, overview?{ text, diagram?{ kind:",
+  "                     \"mermaid\", source } } }. Validated against --patch;",
   "                     every file in the guide must appear in the patch. A diff may carry ranges: [{ side, start,",
   "                     end }] (one hunk each); a file then may appear in several chapters with different ranges.",
   "                     Provenance (repo, branch, head) is read",
@@ -304,6 +305,23 @@ export function buildAuthoredGuideSnapshot(
       }
     });
   }
+  // The guide's overview (format version 2): a few sentences on how the change fits together, shown above the
+  // chapters, and, where chapter diagrams are kept, one Mermaid diagram (a flowchart of the change).
+  let overview: { text: string; diagram?: { kind: "mermaid"; source: string } } | undefined;
+  if (g.overview !== undefined) {
+    const o = (g.overview && typeof g.overview === "object" && !Array.isArray(g.overview) ? g.overview : {}) as Record<string, unknown>;
+    const d = (o.diagram && typeof o.diagram === "object" && !Array.isArray(o.diagram) ? o.diagram : {}) as Record<string, unknown>;
+    const extra = [...Object.keys(o).filter((k) => k !== "text" && k !== "diagram"), ...Object.keys(d).filter((k) => k !== "kind" && k !== "source")];
+    const diagramOk = o.diagram === undefined || (d.kind === "mermaid" && typeof d.source === "string" && d.source.trim() !== "");
+    if (typeof o.text !== "string" || o.text.trim() === "" || !diagramOk || extra.length > 0) {
+      problems.push('`overview` must be { "text": "<Markdown>", "diagram"?: { "kind": "mermaid", "source": "<Mermaid source>" } }.');
+    } else {
+      overview = {
+        text: o.text,
+        ...(o.diagram !== undefined && opts.chapterDiagrams ? { diagram: { kind: "mermaid" as const, source: d.source as string } } : {}),
+      };
+    }
+  }
   if (problems.length > 0) return { ok: false, error: `Guide is not valid:\n- ${problems.join("\n- ")}` };
 
   const validated = validateGuideOutput(
@@ -328,10 +346,11 @@ export function buildAuthoredGuideSnapshot(
   };
 
   // validateGuideOutput keeps every section of a guide that passed the checks above, in order.
-  const guideOut =
+  const withDiagrams =
     diagrams.some(Boolean) && diagrams.length === validated.guide.sections.length
       ? { ...validated.guide, sections: validated.guide.sections.map((section, i) => (diagrams[i] ? { ...section, diagram: diagrams[i] } : section)) }
       : validated.guide;
+  const guideOut = overview ? { ...withDiagrams, overview } : withDiagrams;
   const snapshot = buildGuideSnapshot({
     guide: guideOut,
     reviewed: [],
