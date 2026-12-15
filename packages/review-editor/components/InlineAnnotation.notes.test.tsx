@@ -82,12 +82,15 @@ describe.skipIf(!hasDom)('a note in the diff', () => {
     expect(el.textContent).not.toContain('pr-guide');
     const labels = [...el.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.getAttribute('title') ?? b.textContent);
     expect(labels.some((l) => /edit|delete/i.test(l ?? ''))).toBe(false);
-    // Comment and × float over the card's top right (shown on hover), so they take no row of their own.
+    // Comment and × float over the card's bottom right (shown on hover), so they take no row of their own and stay
+    // off the note's first line, which the top right used to cover while the note was selected.
     const comment = el.querySelector<HTMLButtonElement>('[data-note-comment]')!;
     const floating = el.querySelector('[data-note-actions]')!;
     expect(floating.contains(comment)).toBe(true);
     expect(floating.contains(el.querySelector('[data-note-hide]'))).toBe(true);
     expect(floating.className).toContain('absolute');
+    expect(floating.className).toContain('bottom-');
+    expect(floating.className).not.toMatch(/(^|\s)top-/);
     await act(async () => comment.click());
     expect(edits).toEqual(['note-1']); // the diff view routes a note's edit to the comment box
     await act(async () => el.querySelector<HTMLButtonElement>('[data-note-hide]')!.click());
