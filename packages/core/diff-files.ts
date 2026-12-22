@@ -360,11 +360,14 @@ export interface DiffLineRange {
 }
 
 /**
- * A file's diff cut down to the hunks that overlap `ranges`. The file header and each kept hunk's rows stay as they
- * are, so line numbers and anchors still line up. Returns the file itself when every hunk is kept, and also when no
- * hunk overlaps (the file moved on since the ranges were written: show it whole rather than empty).
+ * A file's diff cut down to `ranges`: the hunks they overlap, whole. A hunk that `others` (the ranges the file's other
+ * placements hold) overlap too, such as a new file's only hunk, is divided between them all: each range takes the rows
+ * from its first line up to the next range's, the first one also the rows above it, so every row is in exactly one
+ * part and none is lost. Kept rows stay as they are, under `@@` headers that keep their line numbers. Returns the file
+ * itself when nothing is cut, and also when no hunk overlaps (the file moved on since the ranges were written: show it
+ * whole rather than empty).
  */
-export function sliceDiffFileToRanges(file: DiffFile, ranges: readonly DiffLineRange[]): DiffFile {
+export function sliceDiffFileToRanges(file: DiffFile, ranges: readonly DiffLineRange[], others: readonly DiffLineRange[] = []): DiffFile {
   if (ranges.length === 0) return file;
   const rows = file.patch.split("\n");
   const starts: number[] = [];
@@ -372,22 +375,81 @@ export function sliceDiffFileToRanges(file: DiffFile, ranges: readonly DiffLineR
     if (HUNK_HEADER.test(row)) starts.push(i);
   });
   if (starts.length === 0) return file;
+  let cut = false;
   const kept = starts.flatMap((from, k) => {
     const header = HUNK_HEADER.exec(rows[from])!;
-    const overlaps = ranges.some((range) => {
+    const overlaps = (range: DiffLineRange) => {
       const base = Number(header[range.side === "old" ? 1 : 3]);
       const count = Number(header[range.side === "old" ? 2 : 4] ?? "1");
       if (count === 0) return false;
       return range.start <= base + count - 1 && range.end >= base;
-    });
-    return overlaps ? [rows.slice(from, k + 1 < starts.length ? starts[k + 1] : rows.length)] : [];
+    };
+    const hunk = rows.slice(from, k + 1 < starts.length ? starts[k + 1] : rows.length);
+    const own = ranges.filter(overlaps);
+    const shared = others.filter(overlaps);
+    const part = own.length === 0 ? [] : shared.length === 0 ? hunk : divideHunk(header, hunk, own, shared);
+    if (part !== hunk) cut = true;
+    return part;
   });
-  if (kept.length === 0 || kept.length === starts.length) return file;
-  const body = [...rows.slice(0, starts[0]), ...kept.flat()];
+  if (kept.length === 0 || !cut) return file;
+  const body = [...rows.slice(0, starts[0]), ...kept];
   // The last row of a patch is the empty one after its final newline; a cut that ends elsewhere restores it.
   if (body.at(-1) !== "" && rows.at(-1) === "") body.push("");
   const patch = body.join("\n");
   return { ...file, patch, ...countPatchChanges(patch) };
+}
+
+/** The rows of a shared hunk that are `own`'s, each run under its own header. The hunk itself when it cannot be divided. */
+function divideHunk(header: RegExpExecArray, hunk: string[], own: readonly DiffLineRange[], shared: readonly DiffLineRange[]): string[] {
+  const read = readHunk(header, hunk, 1);
+  if (!read) return hunk;
+  const { lines } = read.hunk;
+  const inside = (line: DiffHunkLine, range: DiffLineRange) => {
+    const at = range.side === "old" ? (line.kind === "add" ? undefined : line.oldLine) : line.kind === "del" ? undefined : line.newLine;
+    return at !== undefined && at >= range.start && at <= range.end;
+  };
+  const olds = [...own, ...shared].filter((range) => range.side === "old");
+  const firstRow = (range: DiffLineRange) => {
+    let at = lines.findIndex((line) => inside(line, range));
+    if (range.side === "old" || lines[at]?.kind !== "add") return at;
+    // The lines an added line replaces stand above it: they go with it, unless a range names them itself.
+    while (at > 0 && lines[at - 1]!.kind === "del" && !olds.some((old) => inside(lines[at - 1]!, old))) at -= 1;
+    return at;
+  };
+  const cuts = [...own.map((range) => ({ at: firstRow(range), mine: true })), ...shared.map((range) => ({ at: firstRow(range), mine: false }))]
+    .filter((c) => c.at >= 0)
+    .sort((x, y) => x.at - y.at);
+
+  // Patch rows of each line, with the `\ No newline` marker kept on the line it follows.
+  const rowsOf: string[][] = [];
+  for (const row of hunk.slice(1, read.next)) {
+    if (row.startsWith("\\")) rowsOf.at(-1)?.push(row);
+    else rowsOf.push([row]);
+  }
+
+  const out: string[] = [];
+  let oldLine = read.hunk.oldStart;
+  let newLine = read.hunk.newStart;
+  let run: { old: number; new: number; oldCount: number; newCount: number; rows: string[] } | null = null;
+  const close = () => {
+    if (!run) return;
+    const side = (start: number, count: number) => `${count === 0 ? start - 1 : start},${count}`;
+    out.push(`@@ -${side(run.old, run.oldCount)} +${side(run.new, run.newCount)} @@`, ...run.rows);
+    run = null;
+  };
+  lines.forEach((line, i) => {
+    const owner = cuts.filter((c) => c.at <= i).at(-1) ?? cuts[0];
+    if (owner?.mine) {
+      run ??= { old: oldLine, new: newLine, oldCount: 0, newCount: 0, rows: [] };
+      run.rows.push(...rowsOf[i]!);
+      if (line.kind !== "add") run.oldCount += 1;
+      if (line.kind !== "del") run.newCount += 1;
+    } else close();
+    if (line.kind !== "add") oldLine += 1;
+    if (line.kind !== "del") newLine += 1;
+  });
+  close();
+  return out.length > 0 ? out : hunk;
 }
 
 /**

@@ -66,8 +66,8 @@ export interface ResolvedGuideSections {
 
 /** Resolve guide refs against the current patch while preserving generated
  * order. A file without ranges is placed once (first placement wins globally);
- * a ref with ranges is its own card, cut to the hunks its ranges touch, and a
- * file may have several of them. Stale refs remain in chapter chips but are
+ * a ref with ranges is its own card, cut to those ranges, and a file may have
+ * several of them (a hunk they share is divided between them). Stale refs remain in chapter chips but are
  * omitted from CodeView items. */
 export function resolveGuideSectionFiles(guide: CodeGuideData, files: DiffFile[]): ResolvedGuideSections {
   const filesByPath = new Map(files.map((file) => [file.path, file]));
@@ -75,6 +75,9 @@ export function resolveGuideSectionFiles(guide: CodeGuideData, files: DiffFile[]
   // A file placed whole cannot also be placed in parts, nor the reverse; the same part is placed once.
   const placedWhole = new Set<string>();
   const placedParts = new Set<string>();
+  const refs = guide.sections.flatMap((section) => section.diffs);
+  const otherRanges = (file: string, key: string) =>
+    refs.flatMap((ref) => (ref.file === file && ref.ranges && guideFileKey(ref.file, ref.ranges) !== key ? ref.ranges : []));
   const sectionFiles = guide.sections.map((section) => {
     const resolved: GuideCardFile[] = [];
     for (const ref of section.diffs) {
@@ -88,7 +91,7 @@ export function resolveGuideSectionFiles(guide: CodeGuideData, files: DiffFile[]
       }
       seen.add(ref.file);
       const file = filesByPath.get(ref.file);
-      if (file) resolved.push(cardForRef(file, ref));
+      if (file) resolved.push(cardForRef(file, ref, otherRanges(ref.file, key)));
     }
     return resolved;
   });

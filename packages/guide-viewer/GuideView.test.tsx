@@ -13,6 +13,7 @@ function FakeDiffRenderer(props: Record<string, unknown>) {
   return <div data-testid="file-code-view" data-file={files[0]?.path} />;
 }
 import { GuideView, resolveGuideSectionFiles } from './GuideView';
+import { pickCardKey } from './cards';
 import { endPagePlaceHold, holdPagePlace } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
@@ -1226,6 +1227,21 @@ describe('GuideView chapters that point at hunks (ranges)', () => {
     expect(resolved.sectionFiles[0]![0]!.patch).not.toContain('@@ -20');
     expect(resolved.sectionFiles[1]![0]!.patch).toContain('@@ -40,2 +40,2 @@');
     expect(resolved.sectionFiles[1]![0]!.patch).not.toContain('@@ -1,2');
+  });
+
+  test('resolve: chapters that share a new file\'s only hunk each get their own lines, none lost', () => {
+    const patch = `diff --git a/new.ts b/new.ts\nnew file mode 100644\n--- /dev/null\n+++ b/new.ts\n@@ -0,0 +1,6 @@\n+l1\n+l2\n+l3\n+l4\n+l5\n+l6\n`;
+    const guide = makeGuide({
+      sections: [
+        { title: 'A', overview: '', diffs: [{ file: 'new.ts', ranges: [{ side: 'new', start: 4, end: 5 }] }] },
+        { title: 'B', overview: '', diffs: [{ file: 'new.ts', ranges: [{ side: 'new', start: 1, end: 3 }] }] },
+      ],
+      reviewed: [false, false],
+    });
+    const cards = resolveGuideSectionFiles(guide, [{ path: 'new.ts', patch, additions: 6, deletions: 0, status: 'added' }]).sectionFiles.flat();
+    expect(cards.map((card) => card.patch.slice(card.patch.indexOf('@@')))).toEqual(['@@ -0,0 +4,3 @@\n+l4\n+l5\n+l6\n', '@@ -0,0 +1,3 @@\n+l1\n+l2\n+l3\n']);
+    // Line 6 is in no range; a reveal of it goes to the card that shows it.
+    expect(pickCardKey([...cards].reverse(), { side: 'new', line: 6 })).toBe(cards[0]!.cardKey);
   });
 
   test.skipIf(!hasDom)('a ranged ref shows only the hunks that overlap its ranges, headers kept', async () => {

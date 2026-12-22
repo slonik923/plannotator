@@ -489,4 +489,32 @@ describe("sliceDiffFileToRanges", () => {
     expect(sliceDiffFileToRanges(file, [{ side: "new", start: 500, end: 600 }])).toBe(file);
     expect(sliceDiffFileToRanges(file, [])).toBe(file);
   });
+
+  const parts = (f: typeof file, all: Parameters<typeof sliceDiffFileToRanges>[1][]) =>
+    all.map((own) => sliceDiffFileToRanges(f, own, all.filter((o) => o !== own).flat()));
+  const lineKey = (l: { kind: string; oldLine?: number; newLine?: number; text: string }) => `${l.kind} ${l.oldLine ?? ""} ${l.newLine ?? ""} ${l.text}`;
+  const linesOf = (f: typeof file) => diffHunkLines(f.patch)!.flatMap((h) => h.lines.map(lineKey));
+
+  it("divides a new file's only hunk: every line in one part, with its own number", () => {
+    const added = Array.from({ length: 10 }, (_, i) => `+l${i + 1}`).join("\n");
+    const fresh = parseDiffToFiles(`diff --git a/n.ts b/n.ts\nnew file mode 100644\n--- /dev/null\n+++ b/n.ts\n@@ -0,0 +1,10 @@\n${added}\n\\ No newline at end of file\n`)[0]!;
+    // Lines 1 and 6 are in no range: they go with the first part and with the part above them.
+    const [middle, ends] = parts(fresh, [[{ side: "new", start: 4, end: 5 }], [{ side: "new", start: 2, end: 3 }, { side: "new", start: 7, end: 10 }]]);
+    expect(middle!.patch).toContain("@@ -0,0 +4,3 @@\n+l4\n+l5\n+l6\n");
+    expect(diffHunkLines(ends!.patch)!.map((h) => [h.newStart, h.newEnd])).toEqual([[1, 4], [7, 11]]);
+    expect(ends!.patch).toEndWith("+l10\n\\ No newline at end of file\n");
+    expect([middle!.additions, ends!.additions]).toEqual([3, 7]);
+    expect([...linesOf(middle!), ...linesOf(ends!)].sort()).toEqual(linesOf(fresh).sort());
+  });
+
+  it("divides an edited hunk with the removed lines beside what replaced them", () => {
+    const edited = parseDiffToFiles("diff --git a/e.ts b/e.ts\n--- a/e.ts\n+++ b/e.ts\n@@ -10,5 +20,5 @@ fn()\n a\n-b\n+B\n c\n-d\n+D\n e\n")[0]!;
+    const [top, bottom] = parts(edited, [[{ side: "new", start: 20, end: 22 }], [{ side: "new", start: 23, end: 24 }]]);
+    expect(top!.patch).toContain("@@ -10,3 +20,3 @@\n a\n-b\n+B\n c\n");
+    expect(bottom!.patch).toContain("@@ -13,2 +23,2 @@\n-d\n+D\n e\n");
+    // A range on the removed side takes those lines from the added side's part.
+    const [removed, rest] = parts(edited, [[{ side: "old", start: 13, end: 13 }], [{ side: "new", start: 23, end: 24 }]]);
+    expect(linesOf(removed!).at(-1)).toBe("del 13  d");
+    expect(linesOf(rest!)).toEqual(["add  23 D", "context 14 24 e"]);
+  });
 });
