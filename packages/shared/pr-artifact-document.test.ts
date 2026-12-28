@@ -873,9 +873,55 @@ describe('fetchPRArtifactContent', () => {
     }
   });
 
+  // An organization with SAML single sign-on (checked live): github.com answers the token with its sign-in page
+  // and 200, while the API still takes the token and names the picture by a signed address.
+  test('an upload github.com hides behind single sign-on is read from its signed address, without the token there', async () => {
+    const attachment = 'https://github.com/user-attachments/assets/0f1e2d3c';
+    const signed = 'https://private-user-images.githubusercontent.com/1/2-0f1e2d3c.png?jwt=abc&v=1';
+    const originalFetch = globalThis.fetch;
+    const seen: Array<[string, string]> = [];
+    globalThis.fetch = async (input, init) => {
+      const url = String(input);
+      seen.push([url, new Headers(init?.headers).get('authorization') ?? '']);
+      if (url === attachment) return new Response('<title>Sign in to Acme</title>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+      if (url === 'https://api.github.com/markdown') return new Response(`<p><img src="${signed.replace('&', '&amp;')}" alt=""></p>`, { headers: { 'content-type': 'text/html' } });
+      return new Response(Uint8Array.from([137, 80]), { headers: { 'content-type': 'image/png' } });
+    };
+    try {
+      const result = await fetchPRArtifactContent(tokenRuntime, github, { ...context, body: `![shot](${attachment})` }, attachment);
+      expect(result.contentType).toBe('image/png');
+      expect(seen).toEqual([
+        [attachment, 'Bearer test-token'],
+        ['https://api.github.com/markdown', 'Bearer test-token'],
+        [signed, ''],
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  test('a single sign-on page is never served as the artifact when GitHub signs no address for it', async () => {
+    const asset = 'https://github.com/user-attachments/assets/0f1e2d3c';
+    const file = 'https://github.com/user-attachments/files/123/explainer.html';
+    const originalFetch = globalThis.fetch;
+    // The API leaves an upload it cannot sign as written; an address for some other upload is not taken either.
+    for (const src of [asset, 'https://private-user-images.githubusercontent.com/1/2-other.png?jwt=abc']) {
+      globalThis.fetch = async (input) => new Response(
+        String(input).startsWith('https://api.github.com/') ? `<img src="${src}">` : '<title>Sign in to Acme</title>',
+        { headers: { 'content-type': 'text/html' } },
+      );
+      try {
+        await expect(fetchPRArtifactContent(tokenRuntime, github, { ...context, body: `![shot](${asset})` }, asset)).rejects.toMatchObject({ status: 401 });
+        await expect(fetchPRArtifactDocument(tokenRuntime, github, context, file)).rejects.toMatchObject({ status: 401 });
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+    }
+  });
+
   test('a picture or video request answered with another type is refused', async () => {
     const attachment = 'https://github.com/user-attachments/assets/0f1e2d3c';
-    for (const type of ['text/html', 'image/svg+xml', 'application/javascript']) {
+    for (const type of ['text/plain', 'image/svg+xml', 'application/javascript']) {
       const originalFetch = globalThis.fetch;
       globalThis.fetch = async () => new Response('<svg onload=alert(1)>', { headers: { 'content-type': type } });
       try {

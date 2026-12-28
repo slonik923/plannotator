@@ -480,6 +480,60 @@ function isProviderAuthRefusal(status: number, metadata: PRMetadata): boolean {
   return status === 401 || (status === 403 && (metadata.platform === 'gitlab' || metadata.platform === 'forgejo'));
 }
 
+const GITHUB_UPLOAD_PATH_RE = /^\/user-attachments\/(?:assets|files)\//;
+const GITHUB_ASSET_PATH_RE = /^\/user-attachments\/assets\/([0-9a-z-]+)$/i;
+
+/**
+ * An organization with SAML single sign-on: github.com answers a token's request for an upload with its
+ * "Sign in to <org>" page and HTTP 200, since that route wants a browser session. A real upload is never
+ * served as HTML by github.com itself (an uploaded .html comes from the bucket, after a redirect).
+ */
+function isGitHubUploadSignInPage(url: URL, contentType: string, metadata: PRMetadata): boolean {
+  return metadata.platform === 'github'
+    && isSameOrigin(url, providerOrigin(metadata))
+    && GITHUB_UPLOAD_PATH_RE.test(url.pathname)
+    && contentType.toLowerCase() === 'text/html';
+}
+
+/**
+ * The short-lived signed address of a github.com upload, or null. The API accepts the token the web route
+ * refuses, and markdown rendered in the repository's context names each picture by its signed address.
+ */
+async function signedGitHubAssetUrl(
+  url: URL,
+  metadata: PRMetadata,
+  authHeaders: Record<string, string>,
+  signal: AbortSignal,
+): Promise<URL | null> {
+  const assetId = GITHUB_ASSET_PATH_RE.exec(url.pathname)?.[1];
+  if (metadata.platform !== 'github' || url.origin !== 'https://github.com' || assetId === undefined) return null;
+  const response = await fetch('https://api.github.com/markdown', {
+    method: 'POST',
+    redirect: 'error',
+    signal,
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'Plannotator artifact review',
+      ...authHeaders,
+    },
+    body: JSON.stringify({
+      text: `![](${url.origin}${url.pathname})`,
+      mode: 'gfm',
+      context: `${metadata.owner}/${metadata.repo}`,
+    }),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    return null;
+  }
+  const html = new TextDecoder().decode(await readBytesWithLimit(response, MAX_DOCUMENT_BYTES));
+  const src = /\bsrc="(https:\/\/private-user-images\.githubusercontent\.com\/[^"]+)"/.exec(html)?.[1];
+  if (src === undefined) return null;
+  const signed = new URL(decodeHtmlEntities(src));
+  return signed.pathname.includes(assetId) ? signed : null;
+}
+
 function responseContentLength(response: Response): number | undefined {
   const contentEncoding = response.headers.get('content-encoding');
   if (contentEncoding !== null && contentEncoding.toLowerCase() !== 'identity') return undefined;
@@ -683,6 +737,18 @@ async function fetchArtifactContent(
         response.headers.get('content-type')?.split(';', 1)[0]?.trim() || 'text/plain',
         currentUrl,
       );
+      if (isGitHubUploadSignInPage(currentUrl, contentType, metadata)) {
+        await response.body?.cancel();
+        const signedUrl = await signedGitHubAssetUrl(currentUrl, metadata, providerHeaders, controller.signal);
+        if (signedUrl === null || (options.followRedirect && !options.followRedirect(signedUrl))) {
+          throw new PRArtifactDocumentError(
+            'GitHub asks for a single sign-on session to read this upload: open it on GitHub',
+            401,
+          );
+        }
+        currentUrl = signedUrl;
+        continue;
+      }
       const shouldRewriteCss = contentType === 'text/css' && options.sourceUrl !== undefined;
       let content = await readBytesWithLimit(
         response,

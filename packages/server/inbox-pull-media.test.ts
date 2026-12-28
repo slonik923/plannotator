@@ -119,7 +119,7 @@ describe("GET /api/inbox/pulls/media", () => {
     expect(seek.status).toBe(206);
     expect(seek.headers.get("content-range")).toBe("bytes 100-103/5000");
 
-    for (const type of ["text/html", "image/svg+xml", "application/octet-stream"]) {
+    for (const type of ["text/plain", "image/svg+xml", "application/octet-stream"]) {
       script(() => new Response("<svg onload=alert(1)>", { headers: { "content-type": type } }));
       expect({ type, status: (await pullMediaResponse(pulls, pull.key, SHOT, null)).status }).toEqual({ type, status: 415 });
     }
