@@ -22,7 +22,7 @@ file: it never goes upstream.
 | Start a new feature | commit on top of `fork/main`, then `git branch -f topic/<name> HEAD` |
 | See the topics | `scripts/fork/topics.sh` (`--trial`: which apply alone on upstream) |
 | Bring in a pr-guide guide | `bun scripts/fork/pr-guide-import.mjs <pr-guide dir> --out <dir> --import --post <session url>` (chapters with ranges and attention; notes, used-by rows and "look closely" items as `check` notes). Agents follow the `pr-guide-plannotator` skill in `~/.claude/skills` |
-| Publish to our fork | `scripts/fork/push.sh` (fork/main and all topics, force-with-lease; a sync rewrites them) |
+| Publish to our fork | `scripts/fork/push.sh` (fork/main and all topics, forced, since a sync rewrites them; refused when another computer pushed work this one never took: run `pull.sh` first) |
 | Take what another computer pushed | `scripts/fork/pull.sh` |
 | Prepare an upstream PR | `scripts/fork/pr-branch.sh topic/<name>`, run its tests, rewrite messages in upstream's style |
 
